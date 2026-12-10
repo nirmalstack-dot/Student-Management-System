@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bell, Calendar, Megaphone, MessageSquareWarning, PlaneTakeoff, Plus } from 'lucide-react';
+import { Bell, Calendar, Megaphone, MessageSquareWarning, PlaneTakeoff, Plus, Send, FileText } from 'lucide-react';
 import { ACTIONS, MODULES } from '@edunexus/constants';
 import { formatDate } from '@edunexus/shared';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
@@ -23,6 +23,16 @@ export function NotificationsPage() {
   const [leaves, setLeaves] = useState([]);
   const [complaints, setComplaints] = useState([]);
   const [events, setEvents] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [scheduled, setScheduled] = useState([]);
+  const [dispatchForm, setDispatchForm] = useState({
+    title: '',
+    body: '',
+    channels: ['in_app', 'email'],
+    targetRoles: '',
+    scheduledFor: '',
+  });
+  const [templateForm, setTemplateForm] = useState({ name: '', channel: 'email', subject: '', body: '' });
 
   const [noticeModal, setNoticeModal] = useState(false);
   const [leaveModal, setLeaveModal] = useState(false);
@@ -36,18 +46,22 @@ export function NotificationsPage() {
 
   const loadAll = async () => {
     try {
-      const [nRes, aRes, lRes, cRes, eRes] = await Promise.all([
+      const [nRes, aRes, lRes, cRes, eRes, tRes, sRes] = await Promise.all([
         apiClient.get('/communication/notifications').catch(() => ({ data: { data: { notifications: [] } } })),
         apiClient.get('/communication/announcements').catch(() => ({ data: { data: [] } })),
         apiClient.get('/communication/leaves').catch(() => ({ data: { data: [] } })),
         apiClient.get('/communication/complaints').catch(() => ({ data: { data: [] } })),
         apiClient.get('/campus/events').catch(() => ({ data: { data: [] } })),
+        apiClient.get('/communication/templates').catch(() => ({ data: { data: [] } })),
+        apiClient.get('/communication/scheduled').catch(() => ({ data: { data: [] } })),
       ]);
       setNotifications(nRes.data.data?.notifications || []);
       setAnnouncements(aRes.data.data || []);
       setLeaves(lRes.data.data || []);
       setComplaints(cRes.data.data || []);
       setEvents(eRes.data.data || []);
+      setTemplates(tRes.data.data || []);
+      setScheduled(sRes.data.data || []);
     } catch {
       // ignore
     }
@@ -128,6 +142,36 @@ export function NotificationsPage() {
     }
   };
 
+  const handleDispatch = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiClient.post('/communication/dispatch', {
+        title: dispatchForm.title,
+        body: dispatchForm.body,
+        channels: dispatchForm.channels,
+        targetRoles: dispatchForm.targetRoles ? [dispatchForm.targetRoles] : [],
+        scheduledFor: dispatchForm.scheduledFor || null,
+      });
+      toast.success('Communication Center', res.data.message);
+      setDispatchForm({ title: '', body: '', channels: ['in_app', 'email'], targetRoles: '', scheduledFor: '' });
+      loadAll();
+    } catch (err) {
+      toast.error('Dispatch Failed', getErrorMessage(err));
+    }
+  };
+
+  const handleSaveTemplate = async (e) => {
+    e.preventDefault();
+    try {
+      await apiClient.post('/communication/templates', templateForm);
+      toast.success('Template Saved', templateForm.name);
+      setTemplateForm({ name: '', channel: 'email', subject: '', body: '' });
+      loadAll();
+    } catch (err) {
+      toast.error('Save Failed', getErrorMessage(err));
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -155,6 +199,7 @@ export function NotificationsPage() {
         tabs={[
           { value: 'notices', label: 'Notice Board', icon: Megaphone, count: announcements.length },
           { value: 'inbox', label: 'Notifications', icon: Bell, count: notifications.length },
+          { value: 'dispatch', label: 'Multi-Channel & Templates', icon: Send, count: scheduled.length },
           { value: 'leaves', label: 'Leave Requests', icon: PlaneTakeoff, count: leaves.length },
           { value: 'complaints', label: 'Complaints', icon: MessageSquareWarning, count: complaints.length },
           { value: 'events', label: 'Event Calendar', icon: Calendar, count: events.length },
@@ -192,6 +237,76 @@ export function NotificationsPage() {
             ))}
           </CardContent>
         </Card>
+      )}
+
+      {activeTab === 'dispatch' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <Card className="lg:col-span-6">
+            <CardHeader><CardTitle className="flex items-center gap-2"><Send className="h-4 w-4 text-[var(--theme-secondary)]" /> Multi-Channel Bulk & Scheduled Dispatch</CardTitle></CardHeader>
+            <CardContent>
+              <form onSubmit={handleDispatch} className="space-y-3">
+                <div><Label required>Campaign Title</Label><Input required value={dispatchForm.title} onChange={(e) => setDispatchForm({ ...dispatchForm, title: e.target.value })} /></div>
+                <div>
+                  <Label>Channels</Label>
+                  <div className="flex flex-wrap gap-3 text-xs">
+                    {['in_app', 'email', 'push', 'whatsapp'].map((ch) => (
+                      <label key={ch} className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={dispatchForm.channels.includes(ch)}
+                          onChange={() =>
+                            setDispatchForm((p) => ({
+                              ...p,
+                              channels: p.channels.includes(ch) ? p.channels.filter((x) => x !== ch) : [...p.channels, ch],
+                            }))
+                          }
+                        />
+                        <span className="uppercase">{ch.replace('_', '-')}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>Target Role</Label>
+                    <Select value={dispatchForm.targetRoles} onChange={(e) => setDispatchForm({ ...dispatchForm, targetRoles: e.target.value })}>
+                      <option value="">All Campus Users</option>
+                      <option value="student">Students</option>
+                      <option value="parent">Parents</option>
+                      <option value="staff">Staff</option>
+                    </Select>
+                  </div>
+                  <div><Label>Schedule For (Optional)</Label><Input type="datetime-local" value={dispatchForm.scheduledFor} onChange={(e) => setDispatchForm({ ...dispatchForm, scheduledFor: e.target.value })} /></div>
+                </div>
+                <div><Label required>Message Body</Label><Textarea required value={dispatchForm.body} onChange={(e) => setDispatchForm({ ...dispatchForm, body: e.target.value })} /></div>
+                <Button type="submit" className="w-full">Send / Schedule Broadcast</Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-6">
+            <CardHeader><CardTitle className="flex items-center gap-2"><FileText className="h-4 w-4 text-[var(--theme-secondary)]" /> Templates & Delivery Logs</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              <form onSubmit={handleSaveTemplate} className="grid grid-cols-2 gap-2.5 border-b border-[var(--theme-border)] pb-4">
+                <Input placeholder="Template Name" required value={templateForm.name} onChange={(e) => setTemplateForm({ ...templateForm, name: e.target.value })} />
+                <Input placeholder="Subject" required value={templateForm.subject} onChange={(e) => setTemplateForm({ ...templateForm, subject: e.target.value })} />
+                <Input className="col-span-2" placeholder="Template Body..." required value={templateForm.body} onChange={(e) => setTemplateForm({ ...templateForm, body: e.target.value })} />
+                <Button type="submit" size="xs" variant="outline" className="col-span-2">Save Template</Button>
+              </form>
+              <div className="space-y-2 text-xs max-h-56 overflow-y-auto">
+                {scheduled.map((s) => (
+                  <div key={s._id} className="rounded-xl border border-[var(--theme-border)] p-2.5 flex justify-between">
+                    <div>
+                      <p className="font-semibold">{s.title}</p>
+                      <p className="text-[var(--theme-text-muted)]">{s.deliveryLog}</p>
+                    </div>
+                    <StatusBadge status={s.status === 'sent' ? 'active' : 'upcoming'} />
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {activeTab === 'leaves' && (

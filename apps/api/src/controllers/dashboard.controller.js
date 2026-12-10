@@ -292,6 +292,42 @@ export const getDashboardStatsController = asyncHandler(async (req, res) => {
     });
   }
 
+  // PARENT DASHBOARD
+  if (roleKey === ROLES.PARENT) {
+    const verifiedIds = user.parentProfile?.verifiedStudentIds || [];
+    const primaryChildId = verifiedIds[0];
+    if (!primaryChildId) {
+      return sendResponse(res, {
+        message: 'Parent dashboard fetched',
+        data: {
+          roleKey,
+          kpis: { attendancePercentage: 0, cgpa: 0, pendingFeeDue: 0, linkedChildren: 0 },
+          attendanceDistribution: [],
+          upcomingEvents,
+        },
+      });
+    }
+    const [childAtt, latestChildResult, childPayments] = await Promise.all([
+      getAttendanceSummary({ studentId: new mongoose.Types.ObjectId(primaryChildId) }),
+      Result.findOne({ studentId: primaryChildId, isPublished: true }).sort({ createdAt: -1 }).lean(),
+      Payment.find({ studentId: primaryChildId }).lean(),
+    ]);
+    return sendResponse(res, {
+      message: 'Parent dashboard fetched',
+      data: {
+        roleKey,
+        kpis: {
+          attendancePercentage: childAtt.presentPercentage,
+          cgpa: latestChildResult?.cgpa || 0,
+          pendingFeeDue: childPayments.reduce((s, p) => s + (p.amountPaid || 0), 0),
+          linkedChildren: verifiedIds.length,
+        },
+        attendanceDistribution: childAtt.distribution,
+        upcomingEvents,
+      },
+    });
+  }
+
   // STUDENT DASHBOARD
   const studentId = user.studentProfile?._id;
   if (!studentId) {

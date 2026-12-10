@@ -5,10 +5,14 @@ import {
   createAnnouncementController,
   createComplaintController,
   createLeaveController,
+  createTemplateController,
+  dispatchOrScheduleMessageController,
   listAnnouncementsController,
   listComplaintsController,
   listLeavesController,
   listNotificationsController,
+  listScheduledMessagesController,
+  listTemplatesController,
   markAllNotificationsReadController,
   markNotificationReadController,
   resolveComplaintController,
@@ -38,5 +42,11 @@ router.patch('/leaves/:id/review', authorize(MODULES.LEAVES, ACTIONS.APPROVE), r
 router.get('/complaints', authorize(MODULES.COMPLAINTS, ACTIONS.READ), listComplaintsController);
 router.post('/complaints', authorize(MODULES.COMPLAINTS, ACTIONS.CREATE), validate(complaintSchema), createComplaintController);
 router.patch('/complaints/:id/resolve', authorize(MODULES.COMPLAINTS, ACTIONS.UPDATE), resolveComplaintController);
+
+// Templates & Multi-Channel Dispatch
+router.get('/templates', authorize(MODULES.COMMUNICATION, ACTIONS.READ), listTemplatesController);
+router.post('/templates', authorize(MODULES.COMMUNICATION, ACTIONS.CREATE), createTemplateController);
+router.get('/scheduled', authorize(MODULES.COMMUNICATION, ACTIONS.READ), listScheduledMessagesController);
+router.post('/dispatch', authorize(MODULES.COMMUNICATION, ACTIONS.CREATE), dispatchOrScheduleMessageController);
 
 export default router;

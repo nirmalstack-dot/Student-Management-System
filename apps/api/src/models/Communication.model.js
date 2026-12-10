@@ -40,3 +40,33 @@ const announcementSchema = new mongoose.Schema(
 );
 
 export const Announcement = mongoose.model('Announcement', announcementSchema);
+
+const notificationTemplateSchema = new mongoose.Schema(
+  {
+    collegeId: { type: mongoose.Schema.Types.ObjectId, ref: 'College', required: true, index: true },
+    name: { type: String, required: true, trim: true },
+    channel: { type: String, enum: ['in_app', 'email', 'push', 'whatsapp'], default: 'in_app' },
+    subject: { type: String, required: true, trim: true },
+    body: { type: String, required: true },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+export const NotificationTemplate = mongoose.model('NotificationTemplate', notificationTemplateSchema);
+
+const scheduledMessageSchema = new mongoose.Schema(
+  {
+    collegeId: { type: mongoose.Schema.Types.ObjectId, ref: 'College', required: true, index: true },
+    title: { type: String, required: true, trim: true },
+    body: { type: String, required: true },
+    channels: { type: [String], default: ['in_app'] },
+    targetRoles: { type: [String], default: [] },
+    scheduledFor: { type: Date, required: true },
+    status: { type: String, enum: ['scheduled', 'sent', 'cancelled'], default: 'scheduled' },
+    recipientCount: { type: Number, default: 0 },
+    deliveryLog: { type: String, default: '' },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+export const ScheduledMessage = mongoose.model('ScheduledMessage', scheduledMessageSchema);

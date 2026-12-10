@@ -26,6 +26,17 @@ import reportRoutes from './routes/report.routes.js';
 import communicationRoutes from './routes/communication.routes.js';
 import campusRoutes from './routes/campus.routes.js';
 import themeRoutes from './routes/theme.routes.js';
+import admissionRoutes from './routes/admission.routes.js';
+import parentRoutes from './routes/parent.routes.js';
+import smartAttendanceRoutes from './routes/smartAttendance.routes.js';
+import aiInsightsRoutes from './routes/aiInsights.routes.js';
+import placementRoutes from './routes/placement.routes.js';
+import onlineExamRoutes from './routes/onlineExam.routes.js';
+import grievanceRoutes from './routes/grievance.routes.js';
+import portfolioRoutes from './routes/portfolio.routes.js';
+import operationsRoutes from './routes/operations.routes.js';
+import saasRoutes from './routes/saas.routes.js';
+import aiAssistantRoutes from './routes/aiAssistant.routes.js';
 
 export function createApp() {
   const app = express();
@@ -97,6 +108,17 @@ export function createApp() {
   app.use(`${env.apiPrefix}/communication`, communicationRoutes);
   app.use(`${env.apiPrefix}/campus`, campusRoutes);
   app.use(`${env.apiPrefix}/themes`, themeRoutes);
+  app.use(`${env.apiPrefix}/admissions`, admissionRoutes);
+  app.use(`${env.apiPrefix}/parent`, parentRoutes);
+  app.use(`${env.apiPrefix}/smart-attendance`, smartAttendanceRoutes);
+  app.use(`${env.apiPrefix}/ai-insights`, aiInsightsRoutes);
+  app.use(`${env.apiPrefix}/placements`, placementRoutes);
+  app.use(`${env.apiPrefix}/online-exams`, onlineExamRoutes);
+  app.use(`${env.apiPrefix}/grievances`, grievanceRoutes);
+  app.use(`${env.apiPrefix}/portfolio`, portfolioRoutes);
+  app.use(`${env.apiPrefix}/operations`, operationsRoutes);
+  app.use(`${env.apiPrefix}/saas`, saasRoutes);
+  app.use(`${env.apiPrefix}/ai-assistant`, aiAssistantRoutes);
 
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 

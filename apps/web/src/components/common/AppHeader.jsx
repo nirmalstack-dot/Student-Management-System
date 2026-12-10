@@ -30,6 +30,16 @@ const ROUTE_TITLES = {
   '/transport': 'Transport',
   '/placement': 'Placement',
   '/certificates': 'Certificates',
+  '/admissions': 'Admission CRM',
+  '/parent-portal': 'Parent Portal',
+  '/smart-attendance': 'Smart Attendance',
+  '/ai-insights': 'AI Academic Insights',
+  '/online-exams': 'Online Examinations',
+  '/grievances': 'Grievance Portal',
+  '/portfolio': 'Digital Portfolio',
+  '/operations': 'Campus Operations',
+  '/saas-admin': 'SaaS & Monitoring',
+  '/ai-assistant': 'AI Assistant',
   '/settings': 'Settings',
 };
 

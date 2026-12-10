@@ -29,6 +29,7 @@ const DEMO_ACCOUNTS = [
   { label: 'HOD (CSE)', email: 'hod.cse@edunexus.edu', password: 'Password@123' },
   { label: 'Staff', email: 'staff.cse@edunexus.edu', password: 'Password@123' },
   { label: 'Student', email: 'student1@edunexus.edu', password: 'Password@123' },
+  { label: 'Parent', email: 'parent@edunexus.edu', password: 'Password@123' },
 ];
 
 export function LoginPage() {

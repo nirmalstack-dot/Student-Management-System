@@ -1,5 +1,10 @@
 import { LEAVE_STATUS, ROLES } from '@edunexus/constants';
-import { Announcement, Notification } from '../models/Communication.model.js';
+import {
+  Announcement,
+  Notification,
+  NotificationTemplate,
+  ScheduledMessage,
+} from '../models/Communication.model.js';
 import { Complaint, Leave } from '../models/LeaveAndComplaint.model.js';
 import { User } from '../models/User.model.js';
 import { logAudit } from '../services/audit.service.js';
@@ -203,4 +208,77 @@ export const resolveComplaintController = asyncHandler(async (req, res) => {
   });
 
   sendResponse(res, { message: 'Complaint updated', data: complaint });
+});
+
+// ================= COMMUNICATION CENTER: TEMPLATES & MULTI-CHANNEL DISPATCH =================
+export const listTemplatesController = asyncHandler(async (req, res) => {
+  const filter = req.user.collegeId ? { collegeId: req.user.collegeId } : {};
+  const templates = await NotificationTemplate.find(filter).sort({ createdAt: -1 }).lean();
+  sendResponse(res, { message: 'Notification templates fetched', data: templates });
+});
+
+export const createTemplateController = asyncHandler(async (req, res) => {
+  const template = await NotificationTemplate.create({
+    ...req.body,
+    collegeId: req.body.collegeId || req.user.collegeId,
+    createdBy: req.user._id,
+  });
+  sendResponse(res, { statusCode: 201, message: 'Template saved', data: template });
+});
+
+export const listScheduledMessagesController = asyncHandler(async (req, res) => {
+  const filter = req.user.collegeId ? { collegeId: req.user.collegeId } : {};
+  const messages = await ScheduledMessage.find(filter).sort({ scheduledFor: -1 }).lean();
+  sendResponse(res, { message: 'Scheduled messages fetched', data: messages });
+});
+
+export const dispatchOrScheduleMessageController = asyncHandler(async (req, res) => {
+  const { title, body, channels = ['in_app'], targetRoles = [], scheduledFor = null } = req.body;
+  const collegeId = req.body.collegeId || req.user.collegeId;
+  const sendNow = !scheduledFor || new Date(scheduledFor) <= new Date();
+
+  const userFilter = { collegeId, isActive: true };
+  if (targetRoles.length) userFilter.roleKey = { $in: targetRoles };
+  const recipients = await User.find(userFilter).select('_id email phone').limit(500).lean();
+
+  if (sendNow && channels.includes('in_app') && recipients.length) {
+    await Notification.insertMany(
+      recipients.map((u) => ({
+        collegeId,
+        userId: u._id,
+        title,
+        message: body.slice(0, 180),
+        category: 'announcement',
+        link: '/notifications',
+      }))
+    );
+  }
+
+  const msg = await ScheduledMessage.create({
+    collegeId,
+    title,
+    body,
+    channels,
+    targetRoles,
+    scheduledFor: scheduledFor ? new Date(scheduledFor) : new Date(),
+    status: sendNow ? 'sent' : 'scheduled',
+    recipientCount: recipients.length,
+    deliveryLog: `Dispatched via [${channels.join(', ')}] to ${recipients.length} recipients`,
+    createdBy: req.user._id,
+  });
+
+  await logAudit({
+    req,
+    action: 'create',
+    module: 'communication',
+    resourceType: 'ScheduledMessage',
+    resourceId: msg._id,
+    description: `${sendNow ? 'Sent' : 'Scheduled'} bulk message "${title}" via ${channels.join(',')}`,
+  });
+
+  sendResponse(res, {
+    statusCode: 201,
+    message: sendNow ? `Dispatched to ${recipients.length} users` : 'Message scheduled',
+    data: msg,
+  });
 });

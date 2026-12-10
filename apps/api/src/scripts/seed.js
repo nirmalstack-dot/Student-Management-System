@@ -26,11 +26,21 @@ import { Complaint, Leave } from '../models/LeaveAndComplaint.model.js';
 import {
   CampusEvent,
   CertificateRequest,
+  DigitalResource,
   HostelRoom,
   LibraryBook,
+  MessMenu,
   PlacementDrive,
   TransportRoute,
 } from '../models/CampusService.model.js';
+import { AdmissionApplication } from '../models/AdmissionApplication.model.js';
+import { ParentProfile } from '../models/ParentPortal.model.js';
+import { JobPosting } from '../models/Placement.model.js';
+import { OnlineExam, QuestionBank } from '../models/OnlineExam.model.js';
+import { Grievance } from '../models/Grievance.model.js';
+import { StudentPortfolio } from '../models/StudentPortfolio.model.js';
+import { LabFacility, ScholarshipProgram, StudentClub } from '../models/CampusOperations.model.js';
+import { CampusBranch } from '../models/Saas.model.js';
 import { ROLES } from '@edunexus/constants';
 import { calculateSGPA } from '@edunexus/shared';
 
@@ -808,6 +818,195 @@ export async function seedDatabase({ skipConnect = false } = {}) {
     certificateType: 'bonafide',
     purpose: 'Passport & Internship Verification',
     status: 'pending',
+  });
+
+  // 15. Expanded Enterprise ERP Seed Data (Parent, Admissions, Placement, Online Exam, Grievance, Portfolio, Ops, SaaS)
+  const parentUser = await User.create({
+    name: 'Rajesh Sharma',
+    email: 'parent@edunexus.edu',
+    passwordHash,
+    phone: '+91 9822220001',
+    roleId: roleMap.get(ROLES.PARENT),
+    roleKey: ROLES.PARENT,
+    collegeId: college._id,
+  });
+
+  await ParentProfile.create({
+    collegeId: college._id,
+    userId: parentUser._id,
+    name: parentUser.name,
+    email: parentUser.email,
+    phone: parentUser.phone,
+    linkedStudents: [
+      {
+        studentId: aarav._id,
+        relationship: 'Father',
+        verificationStatus: 'verified',
+        verifiedBy: adminUser._id,
+        verifiedAt: new Date(),
+      },
+    ],
+  });
+
+  await AdmissionApplication.create([
+    {
+      collegeId: college._id,
+      applicationNumber: 'APP20260001',
+      applicantName: 'Niharika Verma',
+      email: 'niharika.v@example.edu',
+      phone: '+91 9845011223',
+      gender: 'female',
+      dateOfBirth: new Date('2007-04-12'),
+      departmentId: cseDept._id,
+      courseId: btechCse._id,
+      academicYearId: ayCurrent._id,
+      leadSource: 'website',
+      stage: 'merit_listed',
+      qualifyingPercentage: 94.2,
+      entranceScore: 91.5,
+      meritScore: 93.12,
+      documentVerified: true,
+      guardianName: 'Suresh Verma',
+      guardianPhone: '+91 9845011200',
+    },
+    {
+      collegeId: college._id,
+      applicationNumber: 'APP20260002',
+      applicantName: 'Karthik Nair',
+      email: 'karthik.n@example.edu',
+      phone: '+91 9845022334',
+      gender: 'male',
+      dateOfBirth: new Date('2007-09-03'),
+      departmentId: eceDept._id,
+      courseId: btechEce._id,
+      academicYearId: ayCurrent._id,
+      leadSource: 'counselor',
+      stage: 'applied',
+      qualifyingPercentage: 88.5,
+      entranceScore: 84,
+      meritScore: 86.7,
+      documentVerified: false,
+      guardianName: 'Mohan Nair',
+      guardianPhone: '+91 9845022300',
+    },
+  ]);
+
+  await DigitalResource.create({
+    collegeId: college._id,
+    title: 'Distributed Systems Architecture Guide',
+    author: 'Dr. Kavita Rao',
+    category: 'Computer Science',
+    resourceUrl: 'https://ocw.mit.edu',
+    format: 'PDF',
+  });
+
+  await MessMenu.create({
+    collegeId: college._id,
+    dayOfWeek: 'Monday',
+    breakfast: 'Idli Vada, Sambar, Filter Coffee',
+    lunch: 'North & South Indian Thali, Curd',
+    dinner: 'Chapati, Paneer Butter Masala, Jeera Rice',
+  });
+
+  await JobPosting.create({
+    collegeId: college._id,
+    companyName: 'Google Cloud India',
+    roleTitle: 'Software Engineer (University Grad)',
+    packageLpa: 28.5,
+    eligibilityCgpa: 7.5,
+    driveDate: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000),
+    location: 'Bengaluru',
+  });
+
+  const q1 = await QuestionBank.create({
+    collegeId: college._id,
+    departmentId: cseDept._id,
+    subjectId: subDsa._id,
+    type: 'mcq',
+    difficulty: 'medium',
+    questionText: 'What is the worst-case time complexity of searching in a balanced Red-Black Tree?',
+    options: ['O(1)', 'O(log n)', 'O(n)', 'O(n log n)'],
+    correctAnswer: 'O(log n)',
+    marks: 5,
+    createdBy: staffUser._id,
+  });
+
+  await OnlineExam.create({
+    collegeId: college._id,
+    departmentId: cseDept._id,
+    courseId: btechCse._id,
+    subjectId: subDsa._id,
+    title: 'DSA Quick Assessment Quiz 1',
+    durationMinutes: 20,
+    totalMarks: 5,
+    passingMarks: 2,
+    questionCount: 1,
+    questionIds: [q1._id],
+    startTime: new Date(),
+    endTime: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
+    createdBy: staffUser._id,
+  });
+
+  await Grievance.create({
+    collegeId: college._id,
+    departmentId: cseDept._id,
+    ticketNumber: 'GRV-2026-0001',
+    submittedBy: aarav.userId,
+    submittedByName: 'Anonymous',
+    isAnonymous: true,
+    title: 'Need extended evening hours for AI Compute Lab',
+    description: 'Students working on capstone projects request lab access until 8:00 PM.',
+    category: 'infrastructure',
+    priority: 'medium',
+    status: 'open',
+  });
+
+  await StudentPortfolio.create({
+    collegeId: college._id,
+    studentId: aarav._id,
+    userId: aarav.userId,
+    headline: 'Full-Stack Developer & ML Enthusiast | B.Tech CSE',
+    bio: 'Building scalable cloud-native applications and distributed systems.',
+    skills: ['React', 'Node.js', 'MongoDB', 'Python', 'Docker'],
+    githubUrl: 'https://github.com/edunexus-demo',
+    linkedinUrl: 'https://linkedin.com/in/edunexus-demo',
+    projects: [
+      {
+        title: 'Smart Campus IoT Telemetry',
+        techStack: 'MERN, MQTT, Recharts',
+        description: 'Real-time classroom energy and attendance monitoring.',
+      },
+    ],
+  });
+
+  await LabFacility.create({
+    collegeId: college._id,
+    name: 'AI & Deep Learning Compute Lab',
+    roomNumber: 'CS-LAB-01',
+    capacity: 45,
+    equipmentSummary: '45 NVIDIA Workstation Nodes',
+  });
+
+  await StudentClub.create({
+    collegeId: college._id,
+    name: 'EduNexus Robotics & AI Guild',
+    category: 'Technical',
+    coordinatorName: 'Prof. Arjun Deshmukh',
+  });
+
+  await ScholarshipProgram.create({
+    collegeId: college._id,
+    name: 'Merit Excellence Tuition Grant',
+    amount: 25000,
+    criteria: 'CGPA >= 8.5 and 85%+ Attendance',
+  });
+
+  await CampusBranch.create({
+    collegeId: college._id,
+    name: 'Electronic City Main Campus',
+    code: 'EC-MAIN',
+    city: 'Bengaluru',
+    isMainCampus: true,
   });
 
   console.log('[Seed] EduNexus ERP database seeded successfully.');

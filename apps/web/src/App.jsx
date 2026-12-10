@@ -28,9 +28,19 @@ import {
   CertificatesPage,
   HostelPage,
   LibraryPage,
-  PlacementPage,
   TransportPage,
 } from './pages/campus/CampusServicesPages';
+import { AdmissionsCrmPage } from './pages/admissions/AdmissionsCrmPage';
+import { ParentPortalPage } from './pages/parent/ParentPortalPage';
+import { SmartAttendancePage } from './pages/attendance/SmartAttendancePage';
+import { AiInsightsPage } from './pages/insights/AiInsightsPage';
+import { PlacementPage } from './pages/placement/PlacementPage';
+import { OnlineExamsPage } from './pages/examinations/OnlineExamsPage';
+import { GrievancePage } from './pages/grievance/GrievancePage';
+import { PortfolioPage } from './pages/portfolio/PortfolioPage';
+import { CampusOperationsPage } from './pages/operations/CampusOperationsPage';
+import { SaasAdminPage } from './pages/saas/SaasAdminPage';
+import { AiAssistantPage } from './pages/ai/AiAssistantPage';
 
 export default function App() {
   const dispatch = useDispatch();
@@ -225,6 +235,87 @@ export default function App() {
           element={
             <ProtectedRoute module={MODULES.CERTIFICATES} action={ACTIONS.READ}>
               <CertificatesPage />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="admissions"
+          element={
+            <ProtectedRoute module={MODULES.ADMISSIONS} action={ACTIONS.READ}>
+              <AdmissionsCrmPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="parent-portal"
+          element={
+            <ProtectedRoute module={MODULES.PARENT_PORTAL} action={ACTIONS.READ}>
+              <ParentPortalPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="smart-attendance"
+          element={
+            <ProtectedRoute module={MODULES.SMART_ATTENDANCE} action={ACTIONS.READ}>
+              <SmartAttendancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="ai-insights"
+          element={
+            <ProtectedRoute module={MODULES.AI_INSIGHTS} action={ACTIONS.READ}>
+              <AiInsightsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="online-exams"
+          element={
+            <ProtectedRoute module={MODULES.ONLINE_EXAMS} action={ACTIONS.READ}>
+              <OnlineExamsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="grievances"
+          element={
+            <ProtectedRoute module={MODULES.GRIEVANCES} action={ACTIONS.READ}>
+              <GrievancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="portfolio"
+          element={
+            <ProtectedRoute module={MODULES.PORTFOLIO} action={ACTIONS.READ}>
+              <PortfolioPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="operations"
+          element={
+            <ProtectedRoute module={MODULES.CAMPUS_OPS} action={ACTIONS.READ}>
+              <CampusOperationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="saas-admin"
+          element={
+            <ProtectedRoute roles={[ROLES.SUPER_ADMIN, ROLES.ADMIN]}>
+              <SaasAdminPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="ai-assistant"
+          element={
+            <ProtectedRoute module={MODULES.AI_ASSISTANT} action={ACTIONS.READ}>
+              <AiAssistantPage />
             </ProtectedRoute>
           }
         />
