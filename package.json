@@ -1,0 +1,29 @@
+{
+  "name": "edunexus-erp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EduNexus - Enterprise College Management ERP Platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c blue,magenta \"npm run dev --workspace=@edunexus/api\" \"npm run dev --workspace=@edunexus/web\"",
+    "dev:api": "npm run dev --workspace=@edunexus/api",
+    "dev:web": "npm run dev --workspace=@edunexus/web",
+    "build": "npm run build --workspace=@edunexus/web",
+    "test": "npm run test --workspace=@edunexus/api && npm run test --workspace=@edunexus/web",
+    "test:api": "npm run test --workspace=@edunexus/api",
+    "test:web": "npm run test --workspace=@edunexus/web",
+    "init-db": "npm run init-db --workspace=@edunexus/api",
+    "seed": "npm run seed --workspace=@edunexus/api",
+    "lint": "npm run lint --workspace=@edunexus/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
