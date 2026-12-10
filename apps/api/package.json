@@ -7,6 +7,7 @@
     "start": "node src/server.js",
     "init-db": "node src/scripts/initDb.js",
     "seed": "node src/scripts/seed.js",
+    "verify-seed": "node src/database/seeds/verifySeed.js",
     "test": "vitest run"
   },
   "dependencies": {

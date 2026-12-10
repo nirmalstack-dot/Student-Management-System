@@ -149,7 +149,56 @@ export const getDashboardStatsController = asyncHandler(async (req, res) => {
     });
   }
 
-  if (roleKey === ROLES.ADMIN || roleKey === ROLES.SUB_ADMIN) {
+  if (roleKey === ROLES.SUB_ADMIN) {
+    const [
+      totalStudents,
+      totalStaff,
+      totalDepartments,
+      attendanceSummary,
+      enrollmentTrend,
+      recentAdmissions,
+      recentActivities,
+      feeAgg,
+    ] = await Promise.all([
+      Student.countDocuments({ ...collegeFilter, status: 'active' }),
+      Staff.countDocuments({ ...collegeFilter, status: 'active' }),
+      Department.countDocuments({ ...collegeFilter, status: 'active' }),
+      getAttendanceSummary(collegeFilter),
+      getEnrollmentTrend(collegeFilter),
+      Student.find(collegeFilter)
+        .populate('departmentId', 'name code')
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .lean(),
+      AuditLog.find(collegeFilter).sort({ createdAt: -1 }).limit(6).lean(),
+      Payment.aggregate([
+        { $match: collegeFilter },
+        { $group: { _id: null, totalCollected: { $sum: '$amountPaid' } } },
+      ]),
+    ]);
+
+    return sendResponse(res, {
+      message: 'Sub Admin dashboard fetched',
+      data: {
+        roleKey,
+        kpis: {
+          totalStudents,
+          totalStaff,
+          totalDepartments,
+          assignedModulesCount: new Set((user.permissions || []).map((p) => p.module)).size,
+          attendancePercentage: attendanceSummary.presentPercentage,
+          totalFeeCollected: feeAgg[0]?.totalCollected || 0,
+        },
+        enrollmentTrend,
+        attendanceDistribution: attendanceSummary.distribution,
+        recentAdmissions,
+        recentActivities,
+        upcomingEvents,
+      },
+    });
+  }
+
+  if (roleKey === ROLES.ADMIN) {
     const [
       totalStudents,
       totalStaff,
@@ -307,11 +356,24 @@ export const getDashboardStatsController = asyncHandler(async (req, res) => {
         },
       });
     }
-    const [childAtt, latestChildResult, childPayments] = await Promise.all([
+    const [childAtt, latestChildResult, childPayments, childStudent] = await Promise.all([
       getAttendanceSummary({ studentId: new mongoose.Types.ObjectId(primaryChildId) }),
       Result.findOne({ studentId: primaryChildId, isPublished: true }).sort({ createdAt: -1 }).lean(),
       Payment.find({ studentId: primaryChildId }).lean(),
+      Student.findById(primaryChildId).lean(),
     ]);
+    const childFeeStructures = childStudent
+      ? await FeeStructure.find({
+          courseId: childStudent.courseId,
+          semesterNumber: childStudent.semesterNumber,
+          status: 'active',
+        }).lean()
+      : [];
+    const childTotalFees = childFeeStructures.reduce((s, f) => s + (f.totalAmount || 0), 0);
+    const childTotalPaid = childPayments.reduce(
+      (s, p) => s + (p.amountPaid || 0) + (p.concessionAmount || 0),
+      0
+    );
     return sendResponse(res, {
       message: 'Parent dashboard fetched',
       data: {
@@ -319,7 +381,7 @@ export const getDashboardStatsController = asyncHandler(async (req, res) => {
         kpis: {
           attendancePercentage: childAtt.presentPercentage,
           cgpa: latestChildResult?.cgpa || 0,
-          pendingFeeDue: childPayments.reduce((s, p) => s + (p.amountPaid || 0), 0),
+          pendingFeeDue: Math.max(0, childTotalFees - childTotalPaid),
           linkedChildren: verifiedIds.length,
         },
         attendanceDistribution: childAtt.distribution,

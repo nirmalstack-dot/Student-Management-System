@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useDispatch, useSelector } from 'react-redux';
@@ -22,16 +22,6 @@ import { Button } from '@/components/ui/Button';
 import { Input, Label } from '@/components/ui/FormControls';
 import { Dialog } from '@/components/ui/Dialog';
 
-const DEMO_ACCOUNTS = [
-  { label: 'Super Admin', email: 'superadmin@edunexus.edu', password: 'Password@123' },
-  { label: 'Admin', email: 'admin@edunexus.edu', password: 'Password@123' },
-  { label: 'Sub Admin', email: 'subadmin@edunexus.edu', password: 'Password@123' },
-  { label: 'HOD (CSE)', email: 'hod.cse@edunexus.edu', password: 'Password@123' },
-  { label: 'Staff', email: 'staff.cse@edunexus.edu', password: 'Password@123' },
-  { label: 'Student', email: 'student1@edunexus.edu', password: 'Password@123' },
-  { label: 'Parent', email: 'parent@edunexus.edu', password: 'Password@123' },
-];
-
 export function LoginPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -42,6 +32,24 @@ export function LoginPage() {
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [devResetToken, setDevResetToken] = useState('');
+  const [devAccounts, setDevAccounts] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get('/auth/dev-accounts')
+      .then((res) => {
+        if (active && Array.isArray(res.data?.data)) {
+          setDevAccounts(res.data.data);
+        }
+      })
+      .catch(() => {
+        // Quick-fill panel remains hidden if endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     register,
@@ -201,7 +209,7 @@ export function LoginPage() {
                   <Input
                     id="email"
                     type="email"
-                    placeholder="you@edunexus.edu"
+                    placeholder="you@edunexus.test"
                     className="pl-10"
                     error={errors.email}
                     {...register('email')}
@@ -258,27 +266,29 @@ export function LoginPage() {
               </Button>
             </form>
 
-            {/* Quick Role Prefill for Seeded Environment */}
-            <div className="mt-6 pt-5 border-t border-slate-200/70 dark:border-white/10">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">
-                Quick Fill Seeded Role Credentials
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => {
-                      setValue('email', acc.email);
-                      setValue('password', acc.password);
-                    }}
-                    className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:border-[#635BFF]/60 hover:text-[#8B5CF6] transition-colors cursor-pointer truncate"
-                  >
-                    {acc.label}
-                  </button>
-                ))}
+            {/* Quick Role Prefill for Development Seed Environment */}
+            {devAccounts.length > 0 && (
+              <div className="mt-6 pt-5 border-t border-slate-200/70 dark:border-white/10">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">
+                  Quick Fill Seeded Role Credentials
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {devAccounts.map((acc) => (
+                    <button
+                      key={acc.email}
+                      type="button"
+                      onClick={() => {
+                        setValue('email', acc.email);
+                        setValue('password', acc.password);
+                      }}
+                      className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-2 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:border-[#635BFF]/60 hover:text-[#8B5CF6] transition-colors cursor-pointer truncate"
+                    >
+                      {acc.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </motion.div>
       </div>
@@ -301,7 +311,7 @@ export function LoginPage() {
               <Label required>Account Email</Label>
               <Input
                 type="email"
-                placeholder="you@edunexus.edu"
+                placeholder="you@edunexus.test"
                 {...forgotForm.register('email')}
               />
               {forgotForm.formState.errors.email && (

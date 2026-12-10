@@ -7,6 +7,7 @@ import {
 } from '@edunexus/validators';
 import {
   changePasswordController,
+  devAccountsController,
   forgotPasswordController,
   loginController,
   logoutController,
@@ -29,6 +30,7 @@ const router = Router();
  *     summary: Authenticate user and issue JWT + rotated refresh token
  *     tags: [Authentication]
  */
+router.get('/dev-accounts', devAccountsController);
 router.post('/login', validate(loginSchema), loginController);
 router.post('/refresh', refreshController);
 router.post('/forgot-password', validate(forgotPasswordSchema), forgotPasswordController);

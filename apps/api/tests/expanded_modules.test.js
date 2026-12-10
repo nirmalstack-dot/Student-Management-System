@@ -15,12 +15,12 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
     app = createApp();
 
     const accounts = [
-      ['superAdmin', 'superadmin@edunexus.edu'],
-      ['admin', 'admin@edunexus.edu'],
-      ['hod', 'hod.cse@edunexus.edu'],
-      ['staff', 'staff.cse@edunexus.edu'],
-      ['student', 'student1@edunexus.edu'],
-      ['parent', 'parent@edunexus.edu'],
+      ['superAdmin', 'superadmin@edunexus.test'],
+      ['admin', 'admin@edunexus.test'],
+      ['hod', 'hod.cse@edunexus.test'],
+      ['staff', 'staff.cse01@edunexus.test'],
+      ['student', 'student.cse01@edunexus.test'],
+      ['parent', 'parent.cse01@edunexus.test'],
     ];
 
     for (const [k, email] of accounts) {
@@ -37,8 +37,8 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
       request(app).get('/api/v1/academics/years').set('Authorization', `Bearer ${tokens.admin}`),
       request(app).get('/api/v1/academics/sections').set('Authorization', `Bearer ${tokens.admin}`),
       request(app).get('/api/v1/academics/subjects').set('Authorization', `Bearer ${tokens.admin}`),
-      request(app).get('/api/v1/students').set('Authorization', `Bearer ${tokens.admin}`),
-      request(app).get('/api/v1/staff').set('Authorization', `Bearer ${tokens.admin}`),
+      request(app).get('/api/v1/students?limit=200').set('Authorization', `Bearer ${tokens.admin}`),
+      request(app).get('/api/v1/staff?limit=100').set('Authorization', `Bearer ${tokens.admin}`),
     ]);
 
     ctx.deptId = depts.body.data.find((d) => d.code === 'CSE')._id;
@@ -46,9 +46,9 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
     ctx.yearId = years.body.data[0]._id;
     ctx.sectionId = secs.body.data.find((s) => s.name === 'CSE-A')._id;
     ctx.subjectId = subs.body.data.find((s) => s.code === 'CS301')._id;
-    ctx.student1 = students.body.data.find((s) => s.email === 'student1@edunexus.edu');
-    ctx.student2 = students.body.data.find((s) => s.email === 'student2@edunexus.edu');
-    ctx.staff1 = staff.body.data.find((s) => s.email === 'staff.cse@edunexus.edu');
+    ctx.student1 = students.body.data.find((s) => s.email === 'student.cse01@edunexus.test');
+    ctx.student2 = students.body.data.find((s) => s.email === 'student.it01@edunexus.test');
+    ctx.staff1 = staff.body.data.find((s) => s.email === 'staff.cse01@edunexus.test');
   }, 60000);
 
   afterAll(async () => {
@@ -93,8 +93,8 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
       .get('/api/v1/parent/children')
       .set('Authorization', `Bearer ${tokens.parent}`);
     expect(childrenRes.status).toBe(200);
-    expect(childrenRes.body.data.children.length).toBe(1);
-    expect(childrenRes.body.data.children[0].student._id).toBe(ctx.student1._id);
+    expect(childrenRes.body.data.children.length).toBeGreaterThanOrEqual(1);
+    expect(childrenRes.body.data.children.some((c) => c.student._id === ctx.student1._id)).toBe(true);
 
     // Allowed linked child
     const okChild = await request(app)
@@ -216,11 +216,14 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
     expect(startRes.status).toBe(200);
     expect(startRes.body.data.questions[0].correctAnswer).toBeUndefined();
 
+    const mcqQuestion = startRes.body.data.questions.find((q) => q.type === 'mcq');
+    expect(mcqQuestion).toBeTruthy();
+
     const submitRes = await request(app)
       .post(`/api/v1/online-exams/attempts/${startRes.body.data.attempt._id}/submit`)
       .set('Authorization', `Bearer ${tokens.student}`)
       .send({
-        answers: [{ questionId: startRes.body.data.questions[0]._id, answerText: 'O(log n)' }],
+        answers: [{ questionId: mcqQuestion._id, answerText: 'Option A (Optimal)' }],
       });
     expect(submitRes.status).toBe(200);
     expect(submitRes.body.data.autoScore).toBe(5);
@@ -229,8 +232,9 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
   it('Module 11, 12, 13, 14, 15 & 16: Certificates, Anonymous Grievance, Portfolio, SaaS & RBAC AI Assistant', async () => {
     // Certificate issue + QR verification
     const certs = await request(app).get('/api/v1/campus/certificates').set('Authorization', `Bearer ${tokens.admin}`);
+    const pendingCert = certs.body.data.find((c) => c.status === 'pending') || certs.body.data[0];
     const issueRes = await request(app)
-      .patch(`/api/v1/campus/certificates/${certs.body.data[0]._id}/issue`)
+      .patch(`/api/v1/campus/certificates/${pendingCert._id}/issue`)
       .set('Authorization', `Bearer ${tokens.admin}`)
       .send({ status: 'issued' });
     expect(issueRes.status).toBe(200);
@@ -243,7 +247,9 @@ describe('Expanded Enterprise Modules (Modules 1-16) & Security Validation', () 
 
     // Anonymous Grievance hides student name from admin
     const grvList = await request(app).get('/api/v1/grievances').set('Authorization', `Bearer ${tokens.admin}`);
-    expect(grvList.body.data[0].submittedByName).toBe('Anonymous Student');
+    const anonGrievance = grvList.body.data.find((g) => g.isAnonymous);
+    expect(anonGrievance).toBeTruthy();
+    expect(anonGrievance.submittedByName).toBe('Anonymous Student');
 
     // Portfolio upsert
     const portRes = await request(app)

@@ -17,6 +17,7 @@
     "test:web": "npm run test --workspace=@edunexus/web",
     "init-db": "npm run init-db --workspace=@edunexus/api",
     "seed": "npm run seed --workspace=@edunexus/api",
+    "verify-seed": "npm run verify-seed --workspace=@edunexus/api",
     "lint": "npm run lint --workspace=@edunexus/web"
   },
   "devDependencies": {

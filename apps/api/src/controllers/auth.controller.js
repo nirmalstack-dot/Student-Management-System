@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import * as authService from '../services/auth.service.js';
 import { User } from '../models/User.model.js';
+import { SEED_PASSWORD } from '../database/seeds/seedDataConfig.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
 
 const cookieOptions = {
@@ -99,4 +100,40 @@ export const sessionsController = asyncHandler(async (req, res) => {
 export const revokeSessionController = asyncHandler(async (req, res) => {
   await authService.revokeSession(req.user.id, req.params.sessionId);
   sendResponse(res, { message: 'Session revoked' });
+});
+
+const DEV_SAMPLE_EMAILS = [
+  { email: 'superadmin@edunexus.test', label: 'Super Admin' },
+  { email: 'admin@edunexus.test', label: 'Admin' },
+  { email: 'subadmin1@edunexus.test', label: 'Sub Admin' },
+  { email: 'hod.cse@edunexus.test', label: 'HOD (CSE)' },
+  { email: 'staff.cse01@edunexus.test', label: 'Staff' },
+  { email: 'student.cse01@edunexus.test', label: 'Student' },
+  { email: 'parent.cse01@edunexus.test', label: 'Parent' },
+];
+
+export const devAccountsController = asyncHandler(async (_req, res) => {
+  if (env.nodeEnv === 'production') {
+    return sendResponse(res, { message: 'Development accounts disabled in production', data: [] });
+  }
+
+  const emails = DEV_SAMPLE_EMAILS.map((item) => item.email);
+  const users = await User.find({ email: { $in: emails }, isActive: true })
+    .select('name email roleId')
+    .populate('roleId', 'name key')
+    .lean();
+
+  const userByEmail = new Map(users.map((u) => [u.email, u]));
+  const accounts = DEV_SAMPLE_EMAILS.filter((item) => userByEmail.has(item.email)).map((item) => {
+    const user = userByEmail.get(item.email);
+    return {
+      label: item.label,
+      name: user.name,
+      email: user.email,
+      role: user.roleId?.key || '',
+      password: SEED_PASSWORD,
+    };
+  });
+
+  sendResponse(res, { message: 'Development sample accounts fetched', data: accounts });
 });

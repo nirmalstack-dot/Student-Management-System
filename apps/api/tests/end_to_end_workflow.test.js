@@ -15,12 +15,12 @@ describe('Phase 3-13: Full End-to-End Business Workflow & RBAC Isolation', () =>
     app = createApp();
 
     const accounts = [
-      ['superAdmin', 'superadmin@edunexus.edu'],
-      ['admin', 'admin@edunexus.edu'],
-      ['subAdmin', 'subadmin@edunexus.edu'],
-      ['hod', 'hod.cse@edunexus.edu'],
-      ['staff', 'staff.cse@edunexus.edu'],
-      ['student', 'student1@edunexus.edu'],
+      ['superAdmin', 'superadmin@edunexus.test'],
+      ['admin', 'admin@edunexus.test'],
+      ['subAdmin', 'subadmin1@edunexus.test'],
+      ['hod', 'hod.cse@edunexus.test'],
+      ['staff', 'staff.cse01@edunexus.test'],
+      ['student', 'student.cse01@edunexus.test'],
     ];
 
     for (const [key, email] of accounts) {
@@ -52,16 +52,16 @@ describe('Phase 3-13: Full End-to-End Business Workflow & RBAC Isolation', () =>
       .set('Authorization', `Bearer ${tokens.student}`);
     expect(listRes.status).toBe(200);
     expect(listRes.body.data.length).toBe(1);
-    expect(listRes.body.data[0].email).toBe('student1@edunexus.edu');
+    expect(listRes.body.data[0].email).toBe('student.cse01@edunexus.test');
     ids.student1Id = listRes.body.data[0]._id;
 
-    // Admin sees all 4 seeded students
+    // Admin sees all 120 seeded students
     const adminList = await request(app)
-      .get('/api/v1/students')
+      .get('/api/v1/students?limit=200')
       .set('Authorization', `Bearer ${tokens.admin}`);
     expect(adminList.status).toBe(200);
-    expect(adminList.body.data.length).toBe(4);
-    const otherStudent = adminList.body.data.find((s) => s.email === 'student2@edunexus.edu');
+    expect(adminList.body.data.length).toBe(120);
+    const otherStudent = adminList.body.data.find((s) => s.email === 'student.cse02@edunexus.test');
 
     // Student1 trying to access Student2 profile must fail with 403
     const crossRead = await request(app)
@@ -194,10 +194,13 @@ describe('Phase 3-13: Full End-to-End Business Workflow & RBAC Isolation', () =>
   });
 
   it('detects timetable conflicts across room, staff, and section', async () => {
-    const staffList = await request(app)
-      .get('/api/v1/staff')
+    const ttList = await request(app)
+      .get('/api/v1/timetable')
+      .query({ sectionId: ids.sectionId })
       .set('Authorization', `Bearer ${tokens.admin}`);
-    const facultyId = staffList.body.data.find((s) => s.email === 'staff.cse@edunexus.edu')._id;
+    expect(ttList.status).toBe(200);
+    const slot = ttList.body.data[0];
+    expect(slot).toBeTruthy();
 
     const conflictRes = await request(app)
       .post('/api/v1/timetable')
@@ -206,15 +209,15 @@ describe('Phase 3-13: Full End-to-End Business Workflow & RBAC Isolation', () =>
         academicYearId: ids.yearId,
         departmentId: ids.deptId,
         courseId: ids.courseId,
-        semesterNumber: 3,
+        semesterNumber: slot.semesterNumber || 3,
         sectionId: ids.sectionId,
-        dayOfWeek: 'Monday',
-        periodNumber: 1,
-        startTime: '09:00',
-        endTime: '10:00',
-        subjectId: ids.subjectId,
-        staffId: facultyId,
-        room: 'CS-101',
+        dayOfWeek: slot.dayOfWeek,
+        periodNumber: slot.periodNumber,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        subjectId: slot.subjectId?._id || ids.subjectId,
+        staffId: slot.staffId?._id || slot.staffId,
+        room: slot.room,
       });
     expect(conflictRes.status).toBe(409);
   });

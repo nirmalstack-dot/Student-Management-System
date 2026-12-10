@@ -18,6 +18,8 @@ const collegeSchema = new mongoose.Schema(
       passingPercentage: { type: Number, default: 40 },
       lateFeePerDay: { type: Number, default: 50 },
       gradeScale: { type: Array, default: [] },
+      workingDays: { type: [String], default: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] },
+      holidays: { type: Array, default: [] },
     },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },

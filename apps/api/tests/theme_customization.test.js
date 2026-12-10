@@ -17,12 +17,12 @@ describe('Dynamic Theme Customization: 8 Presets, Persistence & RBAC', () => {
     app = createApp();
 
     const accounts = [
-      ['superAdmin', 'superadmin@edunexus.edu'],
-      ['admin', 'admin@edunexus.edu'],
-      ['subAdmin', 'subadmin@edunexus.edu'],
-      ['hod', 'hod.cse@edunexus.edu'],
-      ['staff', 'staff.cse@edunexus.edu'],
-      ['student', 'student1@edunexus.edu'],
+      ['superAdmin', 'superadmin@edunexus.test'],
+      ['admin', 'admin@edunexus.test'],
+      ['subAdmin', 'subadmin1@edunexus.test'],
+      ['hod', 'hod.cse@edunexus.test'],
+      ['staff', 'staff.cse01@edunexus.test'],
+      ['student', 'student.cse01@edunexus.test'],
     ];
 
     for (const [key, email] of accounts) {
@@ -100,7 +100,7 @@ describe('Dynamic Theme Customization: 8 Presets, Persistence & RBAC', () => {
     // Grant settings:update to Sub Admin
     const perm = await Permission.findOne({ code: 'settings:update' }).lean();
     await User.findOneAndUpdate(
-      { email: 'subadmin@edunexus.edu' },
+      { email: 'subadmin1@edunexus.test' },
       { $addToSet: { extraPermissionIds: perm._id } }
     );
 
