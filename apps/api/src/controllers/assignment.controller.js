@@ -1,4 +1,3 @@
-import { buildPaginationMeta } from '@edunexus/shared';
 import { ROLES } from '@edunexus/constants';
 import { Assignment } from '../models/Assignment.model.js';
 import { Submission } from '../models/Submission.model.js';
@@ -6,9 +5,21 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 export const listAssignmentsController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 15, subjectId = '', sectionId = '' } = req.query;
+  const {
+    page = 1,
+    limit = 15,
+    search = '',
+    departmentId = '',
+    subjectId = '',
+    sectionId = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'dueDate',
+    sortOrder = 'asc',
+  } = req.query;
   const filter = buildScopeFilter(req.user, {
     allowDepartmentReadForStaff: false,
     studentField: null,
@@ -22,19 +33,36 @@ export const listAssignmentsController = asyncHandler(async (req, res) => {
       filter.courseId = req.user.studentProfile.courseId;
     }
   } else {
+    if (departmentId && req.user.roleKey !== ROLES.HOD) filter.departmentId = departmentId;
     if (subjectId) filter.subjectId = subjectId;
     if (sectionId) filter.sectionId = sectionId;
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.dueDate = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    filter.$or = [{ title: regex }, { description: regex }];
+  }
+
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['dueDate', 'title', 'maxMarks', 'createdAt'],
+    defaultSort: { dueDate: 1 },
+  });
+
   const [assignments, total] = await Promise.all([
     Assignment.find(filter)
       .populate('subjectId', 'name code')
       .populate('sectionId', 'name')
       .populate('staffId', 'name employeeCode')
-      .sort({ dueDate: 1 })
+      .populate('departmentId', 'name code')
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Assignment.countDocuments(filter),
   ]);
@@ -56,7 +84,7 @@ export const listAssignmentsController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Assignments fetched',
     data: enriched,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 
@@ -134,4 +162,30 @@ export const evaluateSubmissionController = asyncHandler(async (req, res) => {
   await submission.save();
 
   sendResponse(res, { message: 'Submission evaluated', data: submission });
+});
+
+export const updateAssignmentController = asyncHandler(async (req, res) => {
+  const assignment = await Assignment.findById(req.params.id);
+  if (!assignment) throw new AppError('Assignment not found', 404, 'NOT_FOUND');
+  assertResourceOwnership(req.user, assignment);
+  Object.assign(assignment, req.body);
+  await assignment.save();
+  sendResponse(res, { message: 'Assignment updated', data: assignment });
+});
+
+export const deleteAssignmentController = asyncHandler(async (req, res) => {
+  const assignment = await Assignment.findById(req.params.id);
+  if (!assignment) throw new AppError('Assignment not found', 404, 'NOT_FOUND');
+  assertResourceOwnership(req.user, assignment);
+  await Submission.deleteMany({ assignmentId: assignment._id });
+  await assignment.deleteOne();
+  await logAudit({
+    req,
+    action: 'delete',
+    module: 'assignments',
+    resourceType: 'Assignment',
+    resourceId: assignment._id,
+    description: `Deleted assignment: ${assignment.title}`,
+  });
+  sendResponse(res, { message: 'Assignment deleted' });
 });

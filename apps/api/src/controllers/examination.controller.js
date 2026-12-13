@@ -16,10 +16,23 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 // ================= EXAMINATIONS =================
 export const listExaminationsController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 15, courseId = '', status = '', type = '' } = req.query;
+  const {
+    page = 1,
+    limit = 15,
+    search = '',
+    departmentId = '',
+    courseId = '',
+    status = '',
+    type = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'startDate',
+    sortOrder = 'desc',
+  } = req.query;
   const filter = buildScopeFilter(req.user, {
     allowDepartmentReadForStaff: true,
     studentField: null,
@@ -31,20 +44,38 @@ export const listExaminationsController = asyncHandler(async (req, res) => {
     filter.courseId = req.user.studentProfile.courseId;
     delete filter.departmentId;
   }
+  if (departmentId && req.user.roleKey !== ROLES.HOD && req.user.roleKey !== ROLES.STUDENT) {
+    filter.departmentId = departmentId;
+  }
   if (courseId) filter.courseId = courseId;
   if (status) filter.status = status;
   if (type) filter.type = type;
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.startDate = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    filter.$or = [{ name: regex }, { code: regex }];
+  }
+
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['startDate', 'endDate', 'name', 'code', 'type', 'semesterNumber', 'status', 'createdAt'],
+    defaultSort: { startDate: -1 },
+  });
+
   const [exams, total] = await Promise.all([
     Examination.find(filter)
       .populate('courseId', 'name code')
       .populate('departmentId', 'name code')
       .populate('academicYearId', 'name')
       .populate('schedules.subjectId', 'name code')
-      .sort({ startDate: -1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Examination.countDocuments(filter),
   ]);
@@ -52,7 +83,7 @@ export const listExaminationsController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Examinations fetched',
     data: exams,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 
@@ -82,10 +113,36 @@ export const createExaminationController = asyncHandler(async (req, res) => {
 
 export const updateExaminationController = asyncHandler(async (req, res) => {
   const exam = await Examination.findById(req.params.id);
+  if (!exam) throw new AppError('Examination not found', 404, 'EXAM_NOT_FOUND');
   assertResourceOwnership(req.user, exam);
   Object.assign(exam, req.body);
   await exam.save();
   sendResponse(res, { message: 'Examination updated', data: exam });
+});
+
+export const deleteExaminationController = asyncHandler(async (req, res) => {
+  const exam = await Examination.findById(req.params.id);
+  if (!exam) throw new AppError('Examination not found', 404, 'EXAM_NOT_FOUND');
+  assertResourceOwnership(req.user, exam);
+
+  const marksCount = await Mark.countDocuments({ examinationId: exam._id });
+  if (marksCount > 0) {
+    throw new AppError(
+      'Cannot delete an examination that already has entered or published marks.',
+      400,
+      'EXAM_HAS_MARKS'
+    );
+  }
+  await exam.deleteOne();
+  await logAudit({
+    req,
+    action: 'delete',
+    module: 'examinations',
+    resourceType: 'Examination',
+    resourceId: exam._id,
+    description: `Deleted examination ${exam.name} (${exam.code})`,
+  });
+  sendResponse(res, { message: 'Examination deleted' });
 });
 
 // ================= MARKS ENTRY & VERIFICATION =================

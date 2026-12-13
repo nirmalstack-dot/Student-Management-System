@@ -13,9 +13,21 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 export const listAdmissionsController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 15, search = '', stage = '', departmentId = '', leadSource = '' } = req.query;
+  const {
+    page = 1,
+    limit = 15,
+    search = '',
+    stage = '',
+    departmentId = '',
+    leadSource = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'createdAt',
+    sortOrder = 'desc',
+  } = req.query;
   const filter = buildScopeFilter(req.user, {
     studentField: null,
     staffField: null,
@@ -25,23 +37,35 @@ export const listAdmissionsController = asyncHandler(async (req, res) => {
   if (stage) filter.stage = stage;
   if (departmentId && req.user.roleKey !== ROLES.HOD) filter.departmentId = departmentId;
   if (leadSource) filter.leadSource = leadSource;
-  if (search) {
+
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.createdAt = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
     filter.$or = [
-      { applicantName: { $regex: search, $options: 'i' } },
-      { applicationNumber: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
+      { applicantName: regex },
+      { applicationNumber: regex },
+      { email: regex },
     ];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['createdAt', 'meritScore', 'qualifyingPercentage', 'applicantName', 'applicationNumber', 'stage'],
+    defaultSort: { createdAt: -1 },
+  });
+
   const [applications, total] = await Promise.all([
     AdmissionApplication.find(filter)
       .populate('departmentId', 'name code')
       .populate('courseId', 'name code')
       .populate('academicYearId', 'name')
-      .sort({ createdAt: -1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     AdmissionApplication.countDocuments(filter),
   ]);
@@ -49,7 +73,7 @@ export const listAdmissionsController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Admission applications fetched',
     data: applications,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 

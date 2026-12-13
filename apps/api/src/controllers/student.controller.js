@@ -1,6 +1,5 @@
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
-import { buildPaginationMeta } from '@edunexus/shared';
 import { ROLES, STUDENT_STATUS } from '@edunexus/constants';
 import { env } from '../config/env.js';
 import { runInTransaction } from '../config/db.js';
@@ -16,6 +15,7 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 async function generateAdmissionNumber(collegeId, session) {
   const year = new Date().getFullYear();
@@ -32,6 +32,8 @@ export const listStudentsController = asyncHandler(async (req, res) => {
     courseId = '',
     sectionId = '',
     status = '',
+    startDate = '',
+    endDate = '',
     sortBy = 'createdAt',
     sortOrder = 'desc',
   } = req.query;
@@ -47,17 +49,26 @@ export const listStudentsController = asyncHandler(async (req, res) => {
   if (sectionId) filter.sectionId = sectionId;
   if (status) filter.status = status;
 
-  if (search) {
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.admissionDate = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
     filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { admissionNumber: { $regex: search, $options: 'i' } },
-      { rollNumber: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
+      { name: regex },
+      { admissionNumber: regex },
+      { rollNumber: regex },
+      { email: regex },
     ];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
-  const sort = { [sortBy]: sortOrder === 'asc' ? 1 : -1 };
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['createdAt', 'admissionDate', 'name', 'admissionNumber', 'rollNumber', 'semesterNumber', 'status'],
+    defaultSort: { createdAt: -1 },
+  });
 
   const [students, total] = await Promise.all([
     Student.find(filter)
@@ -67,7 +78,7 @@ export const listStudentsController = asyncHandler(async (req, res) => {
       .populate('academicYearId', 'name')
       .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Student.countDocuments(filter),
   ]);
@@ -75,7 +86,7 @@ export const listStudentsController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Students fetched',
     data: students,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 
@@ -350,4 +361,28 @@ export const uploadStudentDocumentController = asyncHandler(async (req, res) => 
   });
 
   sendResponse(res, { statusCode: 201, message: 'Document uploaded', data: doc });
+});
+
+export const deleteStudentController = asyncHandler(async (req, res) => {
+  const student = await Student.findById(req.params.id);
+  if (!student) throw new AppError('Student not found', 404, 'STUDENT_NOT_FOUND');
+  assertResourceOwnership(req.user, student, { isStudentModel: true });
+
+  student.status = STUDENT_STATUS.DROPPED;
+  await student.save();
+
+  if (student.userId) {
+    await User.findByIdAndUpdate(student.userId, { isActive: false });
+  }
+
+  await logAudit({
+    req,
+    action: 'delete',
+    module: 'students',
+    resourceType: 'Student',
+    resourceId: student._id,
+    description: `Archived student ${student.admissionNumber} (${student.name})`,
+  });
+
+  sendResponse(res, { message: `Student ${student.admissionNumber} archived`, data: student });
 });

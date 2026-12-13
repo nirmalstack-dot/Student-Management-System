@@ -269,4 +269,53 @@ describe('Phase 3-13: Full End-to-End Business Workflow & RBAC Isolation', () =>
       expect(exp.status).toBe(200);
     }
   });
+
+  it('supports common date range, search, asc/desc sorting, health check & archive CRUD', async () => {
+    const health = await request(app).get('/api/v1/health');
+    expect(health.status).toBe(200);
+    expect(health.body.data.database).toBe('connected');
+
+    // Asc vs Desc sorting on students
+    const ascStudents = await request(app)
+      .get('/api/v1/students')
+      .query({ page: 1, limit: 5, sortBy: 'name', sortOrder: 'asc' })
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    const descStudents = await request(app)
+      .get('/api/v1/students')
+      .query({ page: 1, limit: 5, sortBy: 'name', sortOrder: 'desc' })
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    expect(ascStudents.status).toBe(200);
+    expect(descStudents.status).toBe(200);
+    expect(ascStudents.body.data[0].name <= descStudents.body.data[0].name).toBe(true);
+
+    // Date filter + search on attendance & audit logs
+    const today = new Date().toISOString().slice(0, 10);
+    const attFiltered = await request(app)
+      .get('/api/v1/attendance')
+      .query({ startDate: '2026-01-01', endDate: '2026-12-31', sortBy: 'date', sortOrder: 'asc', limit: 10 })
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    expect(attFiltered.status).toBe(200);
+    expect(attFiltered.body.data.length).toBeGreaterThan(0);
+
+    const logsFiltered = await request(app)
+      .get('/api/v1/rbac/audit-logs')
+      .query({ startDate: today, endDate: today, sortBy: 'createdAt', sortOrder: 'desc', limit: 10 })
+      .set('Authorization', `Bearer ${tokens.superAdmin}`);
+    expect(logsFiltered.status).toBe(200);
+
+    // Payments search + date filter + asc sort
+    const paySearch = await request(app)
+      .get('/api/v1/fees/payments')
+      .query({ search: 'RCP', sortBy: 'amountPaid', sortOrder: 'asc', limit: 10 })
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    expect(paySearch.status).toBe(200);
+    expect(paySearch.body.data.payments.length).toBeGreaterThan(0);
+
+    // Safe student archive CRUD
+    const delRes = await request(app)
+      .delete(`/api/v1/students/${ids.newStudentId}`)
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.data.status).toBe('dropped');
+  });
 });

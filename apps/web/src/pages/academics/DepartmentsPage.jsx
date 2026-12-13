@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Building2, Pencil, Plus, UserCheck } from 'lucide-react';
+import { Building2, Pencil, Plus, Trash2, UserCheck } from 'lucide-react';
 import { departmentSchema } from '@edunexus/validators';
 import { ACTIONS, MODULES } from '@edunexus/constants';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
-import { SearchFilter } from '@/components/common/Filters';
-import { FormDialog } from '@/components/common/Dialogs';
+import { CommonFilterBar } from '@/components/common/Filters';
+import { ConfirmDialog, FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PermissionGuard } from '@/components/common/PermissionGuard';
 import { Button } from '@/components/ui/Button';
@@ -22,39 +23,47 @@ export function DepartmentsPage() {
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const query = useListQuery({
+    initialFilters: { status: '' },
+    initialSortBy: 'name',
+    initialSortOrder: 'asc',
+    initialLimit: 15,
+  });
 
   const form = useForm({
     resolver: zodResolver(departmentSchema),
     defaultValues: { name: '', code: '', description: '', hodId: '', status: 'active' },
   });
 
-  const loadDepartments = async () => {
+  useEffect(() => {
+    apiClient
+      .get('/rbac/users', { params: { limit: 100 } })
+      .then((res) => setHodUsers((res.data?.data || []).filter((u) => ['hod', 'staff'].includes(u.roleKey))))
+      .catch(() => {});
+  }, []);
+
+  const loadDepartments = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [deptRes, usersRes] = await Promise.all([
-        apiClient.get('/academics/departments', { params: { page, limit: 15, search } }),
-        apiClient.get('/rbac/users', { params: { limit: 100 } }).catch(() => ({ data: { data: [] } })),
-      ]);
+      const deptRes = await apiClient.get('/academics/departments', { params: query.queryParams });
       setDepartments(deptRes.data.data || []);
       setMeta(deptRes.data.meta || null);
-      setHodUsers(
-        (usersRes.data?.data || []).filter((u) => ['hod', 'staff'].includes(u.roleKey))
-      );
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, [query.queryParams]);
 
   useEffect(() => {
     loadDepartments();
-  }, [page, search]);
+  }, [loadDepartments]);
 
   const openCreate = () => {
     setEditing(null);
@@ -90,10 +99,26 @@ export function DepartmentsPage() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiClient.delete(`/academics/departments/${deleteTarget._id}`);
+      toast.success('Department Deactivated', `${deleteTarget.code} marked inactive`);
+      setDeleteTarget(null);
+      loadDepartments();
+    } catch (err) {
+      toast.error('Action Failed', getErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const columns = [
     {
       key: 'name',
       label: 'Department',
+      sortable: true,
       render: (row) => (
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#635BFF]/15 text-[#8B5CF6]">
@@ -128,16 +153,31 @@ export function DepartmentsPage() {
         </span>
       ),
     },
-    { key: 'status', label: 'Status', render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'status', label: 'Status', sortable: true, render: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'actions',
       label: 'Actions',
       render: (row) => (
-        <PermissionGuard module={MODULES.DEPARTMENTS} action={ACTIONS.UPDATE}>
-          <Button size="xs" variant="outline" onClick={() => openEdit(row)}>
-            <Pencil className="h-3.5 w-3.5" /> Edit / HOD
-          </Button>
-        </PermissionGuard>
+        <div className="flex items-center gap-1.5">
+          <PermissionGuard module={MODULES.DEPARTMENTS} action={ACTIONS.UPDATE}>
+            <Button size="xs" variant="outline" onClick={() => openEdit(row)}>
+              <Pencil className="h-3.5 w-3.5" /> Edit / HOD
+            </Button>
+          </PermissionGuard>
+          <PermissionGuard module={MODULES.DEPARTMENTS} action={ACTIONS.DELETE}>
+            {row.status === 'active' && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setDeleteTarget(row)}
+                className="text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                title="Deactivate Department"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </PermissionGuard>
+        </div>
       ),
     },
   ];
@@ -157,13 +197,28 @@ export function DepartmentsPage() {
         }
       />
 
-      <SearchFilter
-        value={search}
-        onChange={(v) => {
-          setSearch(v);
-          setPage(1);
-        }}
-        placeholder="Search departments by name or code..."
+      <CommonFilterBar
+        query={query}
+        searchPlaceholder="Search departments by name, code, or description..."
+        dateLabel="Created"
+        totalCount={meta?.total}
+        itemLabel="departments"
+        sortOptions={[
+          { value: 'name', label: 'Department Name' },
+          { value: 'code', label: 'Code' },
+          { value: 'status', label: 'Status' },
+          { value: 'createdAt', label: 'Created Date' },
+        ]}
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            options: [
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+            ],
+          },
+        ]}
       />
 
       <DataTable
@@ -173,7 +228,14 @@ export function DepartmentsPage() {
         error={error}
         onRetry={loadDepartments}
         meta={meta}
-        onPageChange={setPage}
+        onPageChange={query.setPage}
+        sortBy={query.sortBy}
+        sortOrder={query.sortOrder}
+        onSort={query.onTableSort}
+        emptyTitle="No departments matched"
+        emptyDescription="Adjust your search, status, or date filters."
+        emptyActionLabel={query.hasActiveFilters ? 'Reset Filters' : undefined}
+        onEmptyAction={query.hasActiveFilters ? query.resetAll : undefined}
       />
 
       <FormDialog
@@ -222,6 +284,20 @@ export function DepartmentsPage() {
           </div>
         </form>
       </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Deactivate Department"
+        description={
+          deleteTarget
+            ? `Mark ${deleteTarget.name} (${deleteTarget.code}) as inactive? Historical records remain intact.`
+            : undefined
+        }
+        confirmLabel="Deactivate"
+      />
     </div>
   );
 }

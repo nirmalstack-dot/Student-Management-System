@@ -16,6 +16,7 @@ import {
   createSectionController,
   createSemesterController,
   createSubjectController,
+  deleteDepartmentController,
   listAcademicYearsController,
   listCoursesController,
   listDepartmentsController,
@@ -25,6 +26,7 @@ import {
   updateAcademicYearController,
   updateCourseController,
   updateDepartmentController,
+  updateSubjectController,
 } from '../controllers/academic.controller.js';
 import { authenticate, authorize } from '../middlewares/auth.js';
 import { validate } from '../middlewares/validate.js';
@@ -41,6 +43,7 @@ router.put('/years/:id', authorize(MODULES.ACADEMICS, ACTIONS.UPDATE), updateAca
 router.get('/departments', authorize(MODULES.DEPARTMENTS, ACTIONS.READ), listDepartmentsController);
 router.post('/departments', authorize(MODULES.DEPARTMENTS, ACTIONS.CREATE), validate(departmentSchema), createDepartmentController);
 router.put('/departments/:id', authorize(MODULES.DEPARTMENTS, ACTIONS.UPDATE), validate(departmentSchema.partial()), updateDepartmentController);
+router.delete('/departments/:id', authorize(MODULES.DEPARTMENTS, ACTIONS.DELETE), deleteDepartmentController);
 
 // Courses
 router.get('/courses', authorize(MODULES.ACADEMICS, ACTIONS.READ), listCoursesController);
@@ -58,6 +61,7 @@ router.post('/sections', authorize(MODULES.ACADEMICS, ACTIONS.CREATE), validate(
 // Subjects
 router.get('/subjects', authorize(MODULES.ACADEMICS, ACTIONS.READ), listSubjectsController);
 router.post('/subjects', authorize(MODULES.ACADEMICS, ACTIONS.CREATE), validate(subjectSchema), createSubjectController);
+router.put('/subjects/:id', authorize(MODULES.ACADEMICS, ACTIONS.UPDATE), validate(subjectSchema.partial()), updateSubjectController);
 router.patch('/subjects/:id/assign-staff', authorize(MODULES.ACADEMICS, ACTIONS.ASSIGN), assignSubjectStaffController);
 
 export default router;

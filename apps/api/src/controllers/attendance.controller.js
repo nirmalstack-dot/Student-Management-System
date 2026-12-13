@@ -1,13 +1,14 @@
 import mongoose from 'mongoose';
-import { buildPaginationMeta } from '@edunexus/shared';
 import { ATTENDANCE_STATUS, ROLES } from '@edunexus/constants';
 import { Attendance } from '../models/Attendance.model.js';
 import { Student } from '../models/Student.model.js';
+import { Subject } from '../models/Subject.model.js';
 import { Notification } from '../models/Communication.model.js';
 import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 function toDateKey(dateVal) {
   const d = new Date(dateVal);
@@ -18,6 +19,7 @@ export const listAttendanceController = asyncHandler(async (req, res) => {
   const {
     page = 1,
     limit = 25,
+    search = '',
     date = '',
     startDate = '',
     endDate = '',
@@ -27,6 +29,8 @@ export const listAttendanceController = asyncHandler(async (req, res) => {
     subjectId = '',
     studentId = '',
     status = '',
+    sortBy = 'date',
+    sortOrder = 'desc',
   } = req.query;
 
   const filter = buildScopeFilter(req.user, {
@@ -40,24 +44,41 @@ export const listAttendanceController = asyncHandler(async (req, res) => {
   if (studentId && req.user.roleKey !== ROLES.STUDENT) filter.studentId = studentId;
   if (status) filter.status = status;
 
-  if (date) {
-    filter.dateKey = toDateKey(date);
-  } else if (startDate || endDate) {
-    filter.dateKey = {};
-    if (startDate) filter.dateKey.$gte = toDateKey(startDate);
-    if (endDate) filter.dateKey.$lte = toDateKey(endDate);
+  const dateKeyFilter = buildDateRange({ date, startDate, endDate, isDateKey: true });
+  if (dateKeyFilter) filter.dateKey = dateKeyFilter;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    const [matchedStudents, matchedSubjects] = await Promise.all([
+      Student.find({ $or: [{ name: regex }, { admissionNumber: regex }, { rollNumber: regex }] })
+        .select('_id')
+        .lean(),
+      Subject.find({ $or: [{ name: regex }, { code: regex }] }).select('_id').lean(),
+    ]);
+    const orClauses = [
+      ...(matchedStudents.length ? [{ studentId: { $in: matchedStudents.map((s) => s._id) } }] : []),
+      ...(matchedSubjects.length ? [{ subjectId: { $in: matchedSubjects.map((s) => s._id) } }] : []),
+    ];
+    filter.$or = orClauses.length ? orClauses : [{ _id: null }];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['date', 'periodNumber', 'status', 'createdAt'],
+    defaultSort: { date: -1, periodNumber: 1 },
+  });
+
   const [records, total] = await Promise.all([
     Attendance.find(filter)
       .populate('studentId', 'name admissionNumber rollNumber')
       .populate('subjectId', 'name code')
       .populate('sectionId', 'name')
       .populate('departmentId', 'name code')
-      .sort({ date: -1, periodNumber: 1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Attendance.countDocuments(filter),
   ]);
@@ -65,7 +86,7 @@ export const listAttendanceController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Attendance records fetched',
     data: records,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 

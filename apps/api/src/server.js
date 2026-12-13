@@ -12,9 +12,9 @@ async function bootstrap() {
   }
 
   const app = createApp();
-  const server = app.listen(env.port, () => {
-    console.log(`[API] EduNexus server running at http://localhost:${env.port}${env.apiPrefix}`);
-    console.log(`[DOCS] Swagger UI available at http://localhost:${env.port}/api/docs`);
+  const server = app.listen(env.port, '0.0.0.0', () => {
+    console.log(`[API] EduNexus server running on port ${env.port} (${env.apiPrefix})`);
+    console.log(`[DOCS] Swagger UI available at /api/docs`);
   });
 
   const shutdown = async (signal) => {

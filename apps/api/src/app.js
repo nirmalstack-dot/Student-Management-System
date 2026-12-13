@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -49,9 +50,25 @@ export function createApp() {
     })
   );
 
+  const allowedOrigins = env.clientUrl
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   app.use(
     cors({
-      origin: env.clientUrl.split(',').map((s) => s.trim()),
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        const normalized = origin.replace(/\/+$/, '');
+        if (
+          allowedOrigins.includes('*') ||
+          allowedOrigins.includes(normalized) ||
+          (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && normalized.endsWith('.vercel.app'))
+        ) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Academic-Year'],
@@ -109,6 +126,7 @@ export function createApp() {
       data: {
         service: 'edunexus-api',
         environment: env.nodeEnv,
+        database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
         timestamp: new Date().toISOString(),
       },
     });

@@ -3,6 +3,7 @@ import { ACTIONS, MODULES } from '@edunexus/constants';
 import { examinationSchema, marksEntrySchema } from '@edunexus/validators';
 import {
   createExaminationController,
+  deleteExaminationController,
   enterMarksController,
   listExaminationsController,
   listMarksController,
@@ -22,6 +23,7 @@ router.use(authenticate);
 router.get('/examinations', authorize(MODULES.EXAMINATIONS, ACTIONS.READ), listExaminationsController);
 router.post('/examinations', authorize(MODULES.EXAMINATIONS, ACTIONS.CREATE), validate(examinationSchema), createExaminationController);
 router.put('/examinations/:id', authorize(MODULES.EXAMINATIONS, ACTIONS.UPDATE), updateExaminationController);
+router.delete('/examinations/:id', authorize(MODULES.EXAMINATIONS, ACTIONS.DELETE), deleteExaminationController);
 
 // Marks
 router.get('/marks', authorize(MODULES.MARKS, ACTIONS.READ), listMarksController);

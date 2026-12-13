@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Plus, Shield, Users, CheckSquare, UserPlus } from 'lucide-react';
@@ -6,9 +6,10 @@ import { registerUserSchema, roleSchema } from '@edunexus/validators';
 import { ACTIONS, MODULES, ROLE_LABELS } from '@edunexus/constants';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
-import { SearchFilter } from '@/components/common/Filters';
+import { CommonFilterBar } from '@/components/common/Filters';
 import { FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PermissionGuard } from '@/components/common/PermissionGuard';
@@ -27,10 +28,15 @@ export function RbacManagementPage() {
   const [selectedPermIds, setSelectedPermIds] = useState([]);
   const [users, setUsers] = useState([]);
   const [usersMeta, setUsersMeta] = useState(null);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [savingPerms, setSavingPerms] = useState(false);
+
+  const usersQuery = useListQuery({
+    initialFilters: { roleKey: '', isActive: '' },
+    initialSortBy: 'createdAt',
+    initialSortOrder: 'desc',
+    initialLimit: 15,
+  });
 
   const [roleDialogOpen, setRoleDialogOpen] = useState(false);
   const [userDialogOpen, setUserDialogOpen] = useState(false);
@@ -67,15 +73,15 @@ export function RbacManagementPage() {
     }
   };
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     try {
-      const res = await apiClient.get('/rbac/users', { params: { page, limit: 10, search } });
+      const res = await apiClient.get('/rbac/users', { params: usersQuery.queryParams });
       setUsers(res.data.data || []);
       setUsersMeta(res.data.meta || null);
     } catch (err) {
       toast.error('Failed to load users', getErrorMessage(err));
     }
-  };
+  }, [usersQuery.queryParams]);
 
   useEffect(() => {
     fetchRbacData();
@@ -85,7 +91,7 @@ export function RbacManagementPage() {
     if (activeTab === 'users') {
       fetchUsers();
     }
-  }, [activeTab, page, search]);
+  }, [activeTab, fetchUsers]);
 
   const selectRole = (role) => {
     setSelectedRole(role);
@@ -344,21 +350,45 @@ export function RbacManagementPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <SearchFilter
-              value={search}
-              onChange={(val) => {
-                setSearch(val);
-                setPage(1);
-              }}
-              placeholder="Search users by name or email..."
-            />
-          </div>
+          <CommonFilterBar
+            query={usersQuery}
+            searchPlaceholder="Search users by name or email..."
+            dateLabel="Created Date"
+            totalCount={usersMeta?.total}
+            itemLabel="users"
+            sortOptions={[
+              { value: 'createdAt', label: 'Created Date' },
+              { value: 'name', label: 'Name' },
+              { value: 'email', label: 'Email' },
+              { value: 'roleKey', label: 'Role' },
+              { value: 'lastLoginAt', label: 'Last Login' },
+            ]}
+            filters={[
+              {
+                key: 'roleKey',
+                label: 'Roles',
+                colSpan: 'lg:col-span-3',
+                options: Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })),
+              },
+              {
+                key: 'isActive',
+                label: 'Status',
+                colSpan: 'lg:col-span-3',
+                options: [
+                  { value: 'true', label: 'Active' },
+                  { value: 'false', label: 'Inactive' },
+                ],
+              },
+            ]}
+          />
           <DataTable
             columns={userColumns}
             data={users}
             meta={usersMeta}
-            onPageChange={setPage}
+            onPageChange={usersQuery.setPage}
+            sortBy={usersQuery.sortBy}
+            sortOrder={usersQuery.sortOrder}
+            onSort={usersQuery.onTableSort}
           />
         </div>
       )}

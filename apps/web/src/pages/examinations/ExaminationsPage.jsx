@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Award, CheckCircle2, FileSpreadsheet, Plus, Send } from 'lucide-react';
+import { Award, CheckCircle2, FileSpreadsheet, Plus, Send, Trash2 } from 'lucide-react';
 import { examinationSchema } from '@edunexus/validators';
 import { ACTIONS, EXAM_TYPES, MODULES, ROLES } from '@edunexus/constants';
 import { formatDate } from '@edunexus/shared';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
-import { FormDialog } from '@/components/common/Dialogs';
+import { CommonFilterBar } from '@/components/common/Filters';
+import { ConfirmDialog, FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PermissionGuard, usePermission } from '@/components/common/PermissionGuard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -22,6 +24,7 @@ export function ExaminationsPage() {
   const { can, hasRole } = usePermission();
   const [activeTab, setActiveTab] = useState('exams');
   const [exams, setExams] = useState([]);
+  const [examsMeta, setExamsMeta] = useState(null);
   const [marks, setMarks] = useState([]);
   const [courses, setCourses] = useState([]);
   const [years, setYears] = useState([]);
@@ -29,6 +32,15 @@ export function ExaminationsPage() {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [examDialogOpen, setExamDialogOpen] = useState(false);
+  const [deleteExamTarget, setDeleteExamTarget] = useState(null);
+  const [deletingExam, setDeletingExam] = useState(false);
+
+  const examQuery = useListQuery({
+    initialFilters: { courseId: '', type: '', status: '' },
+    initialSortBy: 'startDate',
+    initialSortOrder: 'desc',
+    initialLimit: 15,
+  });
 
   // Marks Entry State
   const [selectedExamId, setSelectedExamId] = useState('');
@@ -40,11 +52,11 @@ export function ExaminationsPage() {
     defaultValues: { type: 'semester', semesterNumber: 3 },
   });
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [exRes, mkRes, cRes, yRes, subRes, stRes] = await Promise.all([
-        apiClient.get('/examinations'),
+        apiClient.get('/examinations', { params: examQuery.queryParams }),
         apiClient.get('/marks').catch(() => ({ data: { data: [] } })),
         apiClient.get('/academics/courses', { params: { limit: 100 } }).catch(() => ({ data: { data: [] } })),
         apiClient.get('/academics/years').catch(() => ({ data: { data: [] } })),
@@ -53,6 +65,7 @@ export function ExaminationsPage() {
       ]);
       const exList = exRes.data.data || [];
       setExams(exList);
+      setExamsMeta(exRes.data.meta || null);
       setMarks(mkRes.data.data || []);
       setCourses(cRes.data.data || []);
       setYears(yRes.data.data || []);
@@ -65,11 +78,11 @@ export function ExaminationsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [examQuery.queryParams]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleCreateExam = async (values) => {
     try {
@@ -132,22 +145,37 @@ export function ExaminationsPage() {
   };
 
   const examCols = [
-    { key: 'name', label: 'Examination', render: (r) => <div><p className="font-semibold">{r.name}</p><p className="text-xs text-slate-400">{r.code}</p></div> },
-    { key: 'type', label: 'Type', render: (r) => <span className="capitalize text-xs">{r.type.replace('_', ' ')}</span> },
+    { key: 'name', label: 'Examination', sortable: true, render: (r) => <div><p className="font-semibold">{r.name}</p><p className="text-xs text-slate-400">{r.code}</p></div> },
+    { key: 'type', label: 'Type', sortable: true, render: (r) => <span className="capitalize text-xs">{r.type.replace('_', ' ')}</span> },
     { key: 'course', label: 'Course / Sem', render: (r) => `${r.courseId?.code || ''} · Sem ${r.semesterNumber}` },
-    { key: 'dates', label: 'Window', render: (r) => `${formatDate(r.startDate)} – ${formatDate(r.endDate)}` },
-    { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+    { key: 'startDate', label: 'Window', sortable: true, render: (r) => `${formatDate(r.startDate)} – ${formatDate(r.endDate)}` },
+    { key: 'status', label: 'Status', sortable: true, render: (r) => <StatusBadge status={r.status} /> },
     {
       key: 'actions',
       label: 'Actions',
       render: (r) => (
-        <PermissionGuard module={MODULES.RESULTS} action={ACTIONS.APPROVE}>
-          {hasRole(ROLES.SUPER_ADMIN, ROLES.ADMIN) && r.status !== 'published' && (
-            <Button size="xs" variant="success" onClick={() => handlePublishResults(r._id)}>
-              <Award className="h-3.5 w-3.5" /> Publish Results
-            </Button>
-          )}
-        </PermissionGuard>
+        <div className="flex items-center gap-1.5">
+          <PermissionGuard module={MODULES.RESULTS} action={ACTIONS.APPROVE}>
+            {hasRole(ROLES.SUPER_ADMIN, ROLES.ADMIN) && r.status !== 'published' && (
+              <Button size="xs" variant="success" onClick={() => handlePublishResults(r._id)}>
+                <Award className="h-3.5 w-3.5" /> Publish Results
+              </Button>
+            )}
+          </PermissionGuard>
+          <PermissionGuard module={MODULES.EXAMINATIONS} action={ACTIONS.DELETE}>
+            {r.status !== 'published' && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setDeleteExamTarget(r)}
+                className="text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                title="Delete Draft Exam"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </PermissionGuard>
+        </div>
       ),
     },
   ];
@@ -187,7 +215,88 @@ export function ExaminationsPage() {
         ]}
       />
 
-      {activeTab === 'exams' && <DataTable columns={examCols} data={exams} loading={loading} />}
+      {activeTab === 'exams' && (
+        <div className="space-y-4">
+          <CommonFilterBar
+            query={examQuery}
+            searchPlaceholder="Search exams by name or code..."
+            dateLabel="Exam Start Date"
+            totalCount={examsMeta?.total}
+            itemLabel="exams"
+            sortOptions={[
+              { value: 'startDate', label: 'Start Date' },
+              { value: 'name', label: 'Exam Name' },
+              { value: 'type', label: 'Exam Type' },
+              { value: 'semesterNumber', label: 'Semester' },
+              { value: 'status', label: 'Status' },
+            ]}
+            filters={[
+              {
+                key: 'courseId',
+                label: 'Courses',
+                colSpan: 'lg:col-span-2',
+                options: courses.map((c) => ({ value: c._id, label: c.code || c.name })),
+              },
+              {
+                key: 'type',
+                label: 'Types',
+                colSpan: 'lg:col-span-2',
+                options: Object.values(EXAM_TYPES).map((t) => ({ value: t, label: t.replace('_', ' ').toUpperCase() })),
+              },
+              {
+                key: 'status',
+                label: 'Statuses',
+                colSpan: 'lg:col-span-2',
+                options: [
+                  { value: 'scheduled', label: 'Scheduled' },
+                  { value: 'ongoing', label: 'Ongoing' },
+                  { value: 'completed', label: 'Completed' },
+                  { value: 'published', label: 'Published' },
+                ],
+              },
+            ]}
+          />
+          <DataTable
+            columns={examCols}
+            data={exams}
+            loading={loading}
+            meta={examsMeta}
+            onPageChange={examQuery.setPage}
+            sortBy={examQuery.sortBy}
+            sortOrder={examQuery.sortOrder}
+            onSort={examQuery.onTableSort}
+            emptyTitle="No examinations matched"
+            emptyDescription="Adjust your search, course, exam type, or date range."
+            emptyActionLabel={examQuery.hasActiveFilters ? 'Reset Filters' : undefined}
+            onEmptyAction={examQuery.hasActiveFilters ? examQuery.resetAll : undefined}
+          />
+          <ConfirmDialog
+            open={Boolean(deleteExamTarget)}
+            onClose={() => setDeleteExamTarget(null)}
+            onConfirm={async () => {
+              setDeletingExam(true);
+              try {
+                await apiClient.delete(`/examinations/${deleteExamTarget._id}`);
+                toast.success('Examination Deleted', `${deleteExamTarget.code} removed`);
+                setDeleteExamTarget(null);
+                loadData();
+              } catch (err) {
+                toast.error('Delete Failed', getErrorMessage(err));
+              } finally {
+                setDeletingExam(false);
+              }
+            }}
+            loading={deletingExam}
+            title="Delete Examination"
+            description={
+              deleteExamTarget
+                ? `Delete ${deleteExamTarget.name} (${deleteExamTarget.code})? Exams with entered marks cannot be deleted.`
+                : undefined
+            }
+            confirmLabel="Delete Exam"
+          />
+        </div>
+      )}
 
       {activeTab === 'entry' && (
         <Card>

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CalendarDays, Clock, LayoutGrid, MapPin, Plus, RotateCcw, Table2, Trash2 } from 'lucide-react';
+import { CalendarDays, Clock, LayoutGrid, MapPin, Plus, Table2, Trash2 } from 'lucide-react';
 import { timetableSlotSchema } from '@edunexus/validators';
 import { ACTIONS, DAYS_OF_WEEK, MODULES } from '@edunexus/constants';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
-import { SearchFilter } from '@/components/common/Filters';
+import { CommonFilterBar } from '@/components/common/Filters';
 import { ConfirmDialog, FormDialog } from '@/components/common/Dialogs';
 import { PermissionGuard, usePermission } from '@/components/common/PermissionGuard';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -24,6 +25,7 @@ export function TimetablePage() {
   const toast = useToast();
   const { can } = usePermission();
   const canDelete = can(MODULES.TIMETABLE, ACTIONS.DELETE);
+
   const [slots, setSlots] = useState([]);
   const [meta, setMeta] = useState(null);
   const [departments, setDepartments] = useState([]);
@@ -36,22 +38,19 @@ export function TimetablePage() {
   const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState('table');
 
-  // Filter, sort & pagination state
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [filters, setFilters] = useState({
-    departmentId: '',
-    sectionId: '',
-    dayOfWeek: '',
-    staffId: '',
-    periodNumber: '',
+  const query = useListQuery({
+    initialFilters: {
+      departmentId: '',
+      sectionId: '',
+      dayOfWeek: '',
+      staffId: '',
+      periodNumber: '',
+    },
+    initialSortBy: 'dayOfWeek',
+    initialSortOrder: 'asc',
+    initialLimit: 15,
   });
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(15);
-  const [sortBy, setSortBy] = useState('dayOfWeek');
-  const [sortOrder, setSortOrder] = useState('asc');
 
-  // Dialog states
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -76,16 +75,6 @@ export function TimetablePage() {
 
   const modalDepartmentId = form.watch('departmentId');
 
-  // Debounce search input cleanly
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(search.trim());
-      setPage(1);
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [search]);
-
-  // Load reference lookups once on mount
   useEffect(() => {
     let active = true;
     Promise.all([
@@ -105,9 +94,7 @@ export function TimetablePage() {
       const yrList = yRes.data.data || [];
       setYears(yrList);
       const currentYr = yrList.find((y) => y.isCurrent) || yrList[0];
-      if (currentYr) {
-        form.setValue('academicYearId', currentYr._id);
-      }
+      if (currentYr) form.setValue('academicYearId', currentYr._id);
     });
     return () => {
       active = false;
@@ -120,16 +107,9 @@ export function TimetablePage() {
       setError('');
       try {
         const params = {
-          page: viewMode === 'table' ? page : 1,
-          limit: viewMode === 'table' ? limit : 600,
-          sortBy,
-          sortOrder,
-          ...(debouncedSearch ? { search: debouncedSearch } : {}),
-          ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
-          ...(filters.sectionId ? { sectionId: filters.sectionId } : {}),
-          ...(filters.dayOfWeek ? { dayOfWeek: filters.dayOfWeek } : {}),
-          ...(filters.staffId ? { staffId: filters.staffId } : {}),
-          ...(filters.periodNumber ? { periodNumber: filters.periodNumber } : {}),
+          ...query.queryParams,
+          page: viewMode === 'table' ? query.page : 1,
+          limit: viewMode === 'table' ? query.limit : 600,
         };
         const res = await apiClient.get('/timetable', { params, signal });
         setSlots(res.data.data || []);
@@ -140,12 +120,10 @@ export function TimetablePage() {
         setError(msg);
         toast.error('Load Failed', msg);
       } finally {
-        if (!signal?.aborted) {
-          setLoading(false);
-        }
+        if (!signal?.aborted) setLoading(false);
       }
     },
-    [viewMode, page, limit, sortBy, sortOrder, debouncedSearch, filters]
+    [query.queryParams, query.page, query.limit, viewMode]
   );
 
   useEffect(() => {
@@ -154,48 +132,16 @@ export function TimetablePage() {
     return () => controller.abort();
   }, [loadTimetable]);
 
-  const updateFilter = (key, value) => {
-    setFilters((prev) => {
-      const next = { ...prev, [key]: value };
-      if (key === 'departmentId') {
-        next.sectionId = '';
-        next.staffId = '';
-      }
-      return next;
-    });
-    setPage(1);
-  };
-
-  const resetFilters = () => {
-    setSearch('');
-    setDebouncedSearch('');
-    setFilters({
-      departmentId: '',
-      sectionId: '',
-      dayOfWeek: '',
-      staffId: '',
-      periodNumber: '',
-    });
-    setSortBy('dayOfWeek');
-    setSortOrder('asc');
-    setPage(1);
-  };
-
-  const hasActiveFilters =
-    Boolean(search.trim()) || Object.values(filters).some((v) => v !== '');
-
-  // Cascade filter options in toolbar
   const filteredSections = useMemo(() => {
-    if (!filters.departmentId) return sections;
-    return sections.filter((s) => String(s.departmentId?._id || s.departmentId) === filters.departmentId);
-  }, [sections, filters.departmentId]);
+    if (!query.filters.departmentId) return sections;
+    return sections.filter((s) => String(s.departmentId?._id || s.departmentId) === query.filters.departmentId);
+  }, [sections, query.filters.departmentId]);
 
   const filteredStaffOptions = useMemo(() => {
-    if (!filters.departmentId) return staffList;
-    return staffList.filter((st) => String(st.departmentId?._id || st.departmentId) === filters.departmentId);
-  }, [staffList, filters.departmentId]);
+    if (!query.filters.departmentId) return staffList;
+    return staffList.filter((st) => String(st.departmentId?._id || st.departmentId) === query.filters.departmentId);
+  }, [staffList, query.filters.departmentId]);
 
-  // Cascade filter options in create modal
   const modalCourses = useMemo(() => {
     if (!modalDepartmentId) return courses;
     return courses.filter((c) => String(c.departmentId?._id || c.departmentId) === modalDepartmentId);
@@ -215,16 +161,6 @@ export function TimetablePage() {
     if (!modalDepartmentId) return staffList;
     return staffList.filter((st) => String(st.departmentId?._id || st.departmentId) === modalDepartmentId);
   }, [staffList, modalDepartmentId]);
-
-  const handleSort = (key) => {
-    if (sortBy === key) {
-      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortBy(key);
-      setSortOrder('asc');
-    }
-    setPage(1);
-  };
 
   const handleCreateSlot = async (values) => {
     try {
@@ -368,7 +304,7 @@ export function TimetablePage() {
                 type="button"
                 onClick={() => {
                   setViewMode('table');
-                  setPage(1);
+                  query.setPage(1);
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   viewMode === 'table'
@@ -401,124 +337,55 @@ export function TimetablePage() {
         }
       />
 
-      {/* Aligned Multi-Criteria Filter Bar */}
-      <Card className="p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
-          <div className="sm:col-span-2 lg:col-span-5">
-            <SearchFilter
-              value={search}
-              onChange={setSearch}
-              placeholder="Search subject, faculty, section, or room..."
-            />
-          </div>
+      <CommonFilterBar
+        query={query}
+        searchPlaceholder="Search subject, faculty, section, or room..."
+        dateLabel="Created Date"
+        limitDisabled={viewMode !== 'table'}
+        totalCount={meta?.total ?? slots.length}
+        itemLabel="slots"
+        sortOptions={[
+          { value: 'dayOfWeek', label: 'Weekday' },
+          { value: 'periodNumber', label: 'Period #' },
+          { value: 'room', label: 'Room' },
+          { value: 'semesterNumber', label: 'Semester' },
+          { value: 'createdAt', label: 'Created Date' },
+        ]}
+        filters={[
+          {
+            key: 'departmentId',
+            label: 'Departments',
+            colSpan: 'lg:col-span-2',
+            cascadeReset: { sectionId: '', staffId: '' },
+            options: departments.map((d) => ({ value: d._id, label: d.code ? `${d.code} — ${d.name}` : d.name })),
+          },
+          {
+            key: 'sectionId',
+            label: 'Sections',
+            colSpan: 'lg:col-span-2',
+            options: filteredSections.map((s) => ({ value: s._id, label: `Sec ${s.name}` })),
+          },
+          {
+            key: 'dayOfWeek',
+            label: 'Days',
+            colSpan: 'lg:col-span-2',
+            options: DAYS_OF_WEEK.map((d) => ({ value: d, label: d })),
+          },
+          {
+            key: 'staffId',
+            label: 'Faculty',
+            colSpan: 'lg:col-span-3',
+            options: filteredStaffOptions.map((st) => ({ value: st._id, label: st.name })),
+          },
+          {
+            key: 'periodNumber',
+            label: 'Periods',
+            colSpan: 'lg:col-span-3',
+            options: PERIOD_OPTIONS.map((p) => ({ value: String(p), label: `Period ${p}` })),
+          },
+        ]}
+      />
 
-          <div className="lg:col-span-3">
-            <Select
-              aria-label="Filter by Department"
-              value={filters.departmentId}
-              onChange={(e) => updateFilter('departmentId', e.target.value)}
-            >
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d._id} value={d._id}>
-                  {d.code ? `${d.code} — ${d.name}` : d.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="lg:col-span-2">
-            <Select
-              aria-label="Filter by Section"
-              value={filters.sectionId}
-              onChange={(e) => updateFilter('sectionId', e.target.value)}
-            >
-              <option value="">All Sections</option>
-              {filteredSections.map((s) => (
-                <option key={s._id} value={s._id}>
-                  Sec {s.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="lg:col-span-2">
-            <Select
-              aria-label="Filter by Day"
-              value={filters.dayOfWeek}
-              onChange={(e) => updateFilter('dayOfWeek', e.target.value)}
-            >
-              <option value="">All Days</option>
-              {DAYS_OF_WEEK.map((day) => (
-                <option key={day} value={day}>
-                  {day}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="lg:col-span-4">
-            <Select
-              aria-label="Filter by Faculty"
-              value={filters.staffId}
-              onChange={(e) => updateFilter('staffId', e.target.value)}
-            >
-              <option value="">All Faculty Members</option>
-              {filteredStaffOptions.map((st) => (
-                <option key={st._id} value={st._id}>
-                  {st.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="lg:col-span-3">
-            <Select
-              aria-label="Filter by Period"
-              value={filters.periodNumber}
-              onChange={(e) => updateFilter('periodNumber', e.target.value)}
-            >
-              <option value="">All Periods</option>
-              {PERIOD_OPTIONS.map((p) => (
-                <option key={p} value={p}>
-                  Period {p}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="lg:col-span-2">
-            <Select
-              aria-label="Rows per page"
-              value={limit}
-              disabled={viewMode !== 'table'}
-              onChange={(e) => {
-                setLimit(Number(e.target.value));
-                setPage(1);
-              }}
-            >
-              <option value={10}>10 / page</option>
-              <option value={15}>15 / page</option>
-              <option value={25}>25 / page</option>
-              <option value={50}>50 / page</option>
-            </Select>
-          </div>
-
-          <div className="lg:col-span-3 flex items-center justify-between lg:justify-end gap-2">
-            <span className="inline-flex h-10 items-center rounded-xl border border-[var(--theme-border)] bg-slate-100/60 dark:bg-white/[0.03] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-              {meta?.total ?? slots.length} slot{(meta?.total ?? slots.length) === 1 ? '' : 's'}
-            </span>
-            {hasActiveFilters && (
-              <Button type="button" variant="outline" size="md" onClick={resetFilters}>
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset
-              </Button>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      {/* Main Content View */}
       {viewMode === 'table' ? (
         <DataTable
           columns={columns}
@@ -527,14 +394,14 @@ export function TimetablePage() {
           error={error}
           onRetry={() => loadTimetable()}
           meta={meta}
-          onPageChange={setPage}
-          sortBy={sortBy}
-          sortOrder={sortOrder}
-          onSort={handleSort}
+          onPageChange={query.setPage}
+          sortBy={query.sortBy}
+          sortOrder={query.sortOrder}
+          onSort={query.onTableSort}
           emptyTitle="No matching timetable slots"
-          emptyDescription="Try clearing or adjusting your department, section, day, or search filters."
-          emptyActionLabel={hasActiveFilters ? 'Reset Filters' : undefined}
-          onEmptyAction={hasActiveFilters ? resetFilters : undefined}
+          emptyDescription="Try clearing or adjusting your department, section, day, date range, or search filters."
+          emptyActionLabel={query.hasActiveFilters ? 'Reset Filters' : undefined}
+          onEmptyAction={query.hasActiveFilters ? query.resetAll : undefined}
         />
       ) : loading ? (
         <LoadingSkeleton rows={6} />
@@ -550,14 +417,14 @@ export function TimetablePage() {
             <EmptyState
               title="No matching timetable slots"
               description="Try adjusting your filters or schedule a new slot."
-              actionLabel={hasActiveFilters ? 'Reset Filters' : undefined}
-              onAction={hasActiveFilters ? resetFilters : undefined}
+              actionLabel={query.hasActiveFilters ? 'Reset Filters' : undefined}
+              onAction={query.hasActiveFilters ? query.resetAll : undefined}
             />
           </CardContent>
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {(filters.dayOfWeek ? [filters.dayOfWeek] : DAYS_OF_WEEK).map((day) => {
+          {(query.filters.dayOfWeek ? [query.filters.dayOfWeek] : DAYS_OF_WEEK).map((day) => {
             const daySlots = slots.filter((s) => s.dayOfWeek === day);
             return (
               <Card key={day} className="flex flex-col">
@@ -607,7 +474,6 @@ export function TimetablePage() {
         </div>
       )}
 
-      {/* Schedule Slot Modal */}
       <FormDialog open={dialogOpen} onClose={() => setDialogOpen(false)} title="Schedule Timetable Slot">
         <form onSubmit={form.handleSubmit(handleCreateSlot)} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
@@ -725,7 +591,6 @@ export function TimetablePage() {
         </form>
       </FormDialog>
 
-      {/* Delete Confirmation Dialog */}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

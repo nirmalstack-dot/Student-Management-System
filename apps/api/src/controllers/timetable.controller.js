@@ -10,6 +10,7 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex } from '../utils/listQuery.js';
 
 const toObjectId = (val) => {
   if (!val) return null;
@@ -40,6 +41,8 @@ export const listTimetableController = asyncHandler(async (req, res) => {
     dayOfWeek = '',
     periodNumber = '',
     semesterNumber = '',
+    startDate = '',
+    endDate = '',
     sortBy = 'dayOfWeek',
     sortOrder = 'asc',
   } = req.query;
@@ -68,9 +71,11 @@ export const listTimetableController = asyncHandler(async (req, res) => {
     filter.semesterNumber = Number(semesterNumber);
   }
 
-  const trimmedSearch = String(search).trim();
-  if (trimmedSearch) {
-    const regex = { $regex: trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.createdAt = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
     const [matchedSubjects, matchedStaff, matchedSections, matchedDepartments] = await Promise.all([
       Subject.find({ $or: [{ name: regex }, { code: regex }] }).select('_id').lean(),
       Staff.find({ $or: [{ name: regex }, { employeeCode: regex }] }).select('_id').lean(),

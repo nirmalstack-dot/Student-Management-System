@@ -1,5 +1,4 @@
 import bcrypt from 'bcryptjs';
-import { buildPaginationMeta } from '@edunexus/shared';
 import { ROLES } from '@edunexus/constants';
 import { env } from '../config/env.js';
 import { runInTransaction } from '../config/db.js';
@@ -12,6 +11,7 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 async function generateEmployeeCode(collegeId, session) {
   const year = new Date().getFullYear();
@@ -20,7 +20,17 @@ async function generateEmployeeCode(collegeId, session) {
 }
 
 export const listStaffController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 15, search = '', departmentId = '', status = '' } = req.query;
+  const {
+    page = 1,
+    limit = 15,
+    search = '',
+    departmentId = '',
+    status = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'createdAt',
+    sortOrder = 'desc',
+  } = req.query;
   const filter = buildScopeFilter(req.user, {
     allowDepartmentReadForStaff: true,
     studentField: null,
@@ -29,24 +39,36 @@ export const listStaffController = asyncHandler(async (req, res) => {
 
   if (departmentId && req.user.roleKey !== ROLES.HOD) filter.departmentId = departmentId;
   if (status) filter.status = status;
-  if (search) {
+
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.joiningDate = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
     filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { employeeCode: { $regex: search, $options: 'i' } },
-      { designation: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
+      { name: regex },
+      { employeeCode: regex },
+      { designation: regex },
+      { email: regex },
     ];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['createdAt', 'joiningDate', 'name', 'employeeCode', 'designation', 'experienceYears', 'status'],
+    defaultSort: { createdAt: -1 },
+  });
+
   const [staff, total] = await Promise.all([
     Staff.find(filter)
       .populate('departmentId', 'name code')
       .populate('assignedSubjectIds', 'name code semesterNumber')
       .populate('assignedSectionIds', 'name')
-      .sort({ createdAt: -1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Staff.countDocuments(filter),
   ]);
@@ -54,7 +76,7 @@ export const listStaffController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Staff fetched',
     data: staff,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 
@@ -188,4 +210,28 @@ export const assignStaffWorkloadController = asyncHandler(async (req, res) => {
   });
 
   sendResponse(res, { message: 'Staff workload updated', data: staff });
+});
+
+export const deleteStaffController = asyncHandler(async (req, res) => {
+  const staff = await Staff.findById(req.params.id);
+  if (!staff) throw new AppError('Staff profile not found', 404, 'STAFF_NOT_FOUND');
+  assertResourceOwnership(req.user, staff);
+
+  staff.status = 'resigned';
+  await staff.save();
+
+  if (staff.userId) {
+    await User.findByIdAndUpdate(staff.userId, { isActive: false });
+  }
+
+  await logAudit({
+    req,
+    action: 'delete',
+    module: 'staff',
+    resourceType: 'Staff',
+    resourceId: staff._id,
+    description: `Deactivated staff profile ${staff.employeeCode} (${staff.name})`,
+  });
+
+  sendResponse(res, { message: `Staff ${staff.employeeCode} archived`, data: staff });
 });

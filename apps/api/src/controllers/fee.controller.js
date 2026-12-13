@@ -1,4 +1,3 @@
-import { buildPaginationMeta } from '@edunexus/shared';
 import { PAYMENT_STATUS, ROLES } from '@edunexus/constants';
 import { FeeStructure } from '../models/FeeStructure.model.js';
 import { Payment } from '../models/Payment.model.js';
@@ -8,9 +7,10 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 export const listFeeStructuresController = asyncHandler(async (req, res) => {
-  const { courseId = '', semesterNumber = '' } = req.query;
+  const { courseId = '', semesterNumber = '', search = '', sortBy = 'semesterNumber', sortOrder = 'asc' } = req.query;
   const filter = {};
   if (req.user.roleKey !== ROLES.SUPER_ADMIN && req.user.collegeId) {
     filter.collegeId = req.user.collegeId;
@@ -21,11 +21,20 @@ export const listFeeStructuresController = asyncHandler(async (req, res) => {
     filter.courseId = courseId;
   }
   if (semesterNumber) filter.semesterNumber = Number(semesterNumber);
+  const regex = buildSearchRegex(search);
+  if (regex) filter.name = regex;
+
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['semesterNumber', 'totalAmount', 'dueDate', 'name', 'createdAt'],
+    defaultSort: { semesterNumber: 1 },
+  });
 
   const structures = await FeeStructure.find(filter)
     .populate('courseId', 'name code')
     .populate('academicYearId', 'name')
-    .sort({ semesterNumber: 1 })
+    .sort(sort)
     .lean();
 
   sendResponse(res, { message: 'Fee structures fetched', data: structures });
@@ -53,22 +62,84 @@ export const createFeeStructureController = asyncHandler(async (req, res) => {
   sendResponse(res, { statusCode: 201, message: 'Fee structure created', data: structure });
 });
 
+export const updateFeeStructureController = asyncHandler(async (req, res) => {
+  const structure = await FeeStructure.findById(req.params.id);
+  if (!structure) throw new AppError('Fee structure not found', 404, 'NOT_FOUND');
+  assertResourceOwnership(req.user, structure);
+  if (Array.isArray(req.body.components)) {
+    req.body.totalAmount = req.body.components.reduce((sum, c) => sum + Number(c.amount || 0), 0);
+  }
+  Object.assign(structure, req.body);
+  await structure.save();
+  sendResponse(res, { message: 'Fee structure updated', data: structure });
+});
+
+export const deleteFeeStructureController = asyncHandler(async (req, res) => {
+  const structure = await FeeStructure.findById(req.params.id);
+  if (!structure) throw new AppError('Fee structure not found', 404, 'NOT_FOUND');
+  assertResourceOwnership(req.user, structure);
+  const paymentCount = await Payment.countDocuments({ feeStructureId: structure._id });
+  if (paymentCount > 0) {
+    structure.status = 'inactive';
+    await structure.save();
+    return sendResponse(res, { message: 'Fee structure archived (payments exist)', data: structure });
+  }
+  await structure.deleteOne();
+  sendResponse(res, { message: 'Fee structure deleted' });
+});
+
 export const listPaymentsController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, studentId = '', status = '' } = req.query;
+  const {
+    page = 1,
+    limit = 20,
+    studentId = '',
+    status = '',
+    paymentMethod = '',
+    search = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'paidAt',
+    sortOrder = 'desc',
+  } = req.query;
   const filter = buildScopeFilter(req.user, {
     staffField: null,
   });
   if (studentId && req.user.roleKey !== ROLES.STUDENT) filter.studentId = studentId;
   if (status) filter.status = status;
+  if (paymentMethod) filter.paymentMethod = paymentMethod;
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.paidAt = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    const matchedStudents = await Student.find({
+      $or: [{ name: regex }, { admissionNumber: regex }, { rollNumber: regex }],
+    })
+      .select('_id')
+      .lean();
+    filter.$or = [
+      { receiptNumber: regex },
+      { transactionRef: regex },
+      ...(matchedStudents.length ? [{ studentId: { $in: matchedStudents.map((s) => s._id) } }] : []),
+    ];
+  }
+
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['paidAt', 'amountPaid', 'receiptNumber', 'status', 'createdAt'],
+    defaultSort: { paidAt: -1 },
+  });
+
   const [payments, total] = await Promise.all([
     Payment.find(filter)
       .populate('studentId', 'name admissionNumber rollNumber semesterNumber')
       .populate('feeStructureId', 'name totalAmount semesterNumber dueDate')
-      .sort({ paidAt: -1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Payment.countDocuments(filter),
   ]);
@@ -125,7 +196,7 @@ export const listPaymentsController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Payments and dues ledger fetched',
     data: { payments, duesLedger },
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 

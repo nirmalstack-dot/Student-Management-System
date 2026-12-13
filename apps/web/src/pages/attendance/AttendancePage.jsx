@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CalendarCheck, CheckCircle2, History, Pencil, Save } from 'lucide-react';
 import { ACTIONS, ATTENDANCE_STATUS, MODULES } from '@edunexus/constants';
 import { formatDate } from '@edunexus/shared';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
+import { CommonFilterBar } from '@/components/common/Filters';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { FormDialog } from '@/components/common/Dialogs';
 import { PermissionGuard, usePermission } from '@/components/common/PermissionGuard';
@@ -40,7 +42,13 @@ export function AttendancePage() {
   const [editingRecord, setEditingRecord] = useState(null);
   const [editStatus, setEditStatus] = useState('present');
   const [editReason, setEditReason] = useState('');
-  const [page, setPage] = useState(1);
+
+  const recordsQuery = useListQuery({
+    initialFilters: { departmentId: '', status: '' },
+    initialSortBy: 'date',
+    initialSortOrder: 'desc',
+    initialLimit: 25,
+  });
 
   useEffect(() => {
     Promise.all([
@@ -82,11 +90,11 @@ export function AttendancePage() {
     }
   };
 
-  const loadRecords = async () => {
+  const loadRecords = useCallback(async () => {
     setLoading(true);
     try {
       const [recRes, sumRes] = await Promise.all([
-        apiClient.get('/attendance', { params: { page, limit: 15 } }),
+        apiClient.get('/attendance', { params: recordsQuery.queryParams }),
         apiClient.get('/attendance/summary'),
       ]);
       setRecords(recRes.data.data || []);
@@ -97,12 +105,12 @@ export function AttendancePage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [recordsQuery.queryParams]);
 
   useEffect(() => {
     if (activeTab === 'mark') loadSectionStudents();
     else loadRecords();
-  }, [activeTab, courseId, sectionId, page]);
+  }, [activeTab, courseId, sectionId, loadRecords]);
 
   const handleBulkSave = async () => {
     if (!students.length || !subjectId || !sectionId) {
@@ -145,7 +153,7 @@ export function AttendancePage() {
   };
 
   const recordCols = [
-    { key: 'dateKey', label: 'Date', render: (r) => formatDate(r.date) },
+    { key: 'date', label: 'Date', sortable: true, render: (r) => formatDate(r.date) },
     {
       key: 'student',
       label: 'Student',
@@ -157,8 +165,8 @@ export function AttendancePage() {
       ),
     },
     { key: 'subject', label: 'Subject', render: (r) => `${r.subjectId?.code || ''} ${r.subjectId?.name || ''}` },
-    { key: 'periodNumber', label: 'Period', render: (r) => `P${r.periodNumber}` },
-    { key: 'status', label: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+    { key: 'periodNumber', label: 'Period', sortable: true, render: (r) => `P${r.periodNumber}` },
+    { key: 'status', label: 'Status', sortable: true, render: (r) => <StatusBadge status={r.status} /> },
     {
       key: 'audit',
       label: 'Audit Edits',
@@ -286,7 +294,52 @@ export function AttendancePage() {
       )}
 
       {activeTab === 'records' && (
-        <DataTable columns={recordCols} data={records} loading={loading} meta={meta} onPageChange={setPage} />
+        <div className="space-y-4">
+          <CommonFilterBar
+            query={recordsQuery}
+            searchPlaceholder="Search by student name, admission ID, or subject..."
+            dateLabel="Attendance Date"
+            totalCount={meta?.total}
+            itemLabel="records"
+            sortOptions={[
+              { value: 'date', label: 'Attendance Date' },
+              { value: 'periodNumber', label: 'Period #' },
+              { value: 'status', label: 'Status' },
+              { value: 'createdAt', label: 'Logged Date' },
+            ]}
+            filters={[
+              {
+                key: 'departmentId',
+                label: 'Department',
+                colSpan: 'lg:col-span-3',
+                options: departments.map((d) => ({ value: d._id, label: d.code ? `${d.code} — ${d.name}` : d.name })),
+              },
+              {
+                key: 'status',
+                label: 'Status',
+                colSpan: 'lg:col-span-3',
+                options: Object.values(ATTENDANCE_STATUS).map((s) => ({
+                  value: s,
+                  label: s.replace('_', ' ').toUpperCase(),
+                })),
+              },
+            ]}
+          />
+          <DataTable
+            columns={recordCols}
+            data={records}
+            loading={loading}
+            meta={meta}
+            onPageChange={recordsQuery.setPage}
+            sortBy={recordsQuery.sortBy}
+            sortOrder={recordsQuery.sortOrder}
+            onSort={recordsQuery.onTableSort}
+            emptyTitle="No attendance records matched"
+            emptyDescription="Adjust your student search, date range, department, or status filter."
+            emptyActionLabel={recordsQuery.hasActiveFilters ? 'Reset Filters' : undefined}
+            onEmptyAction={recordsQuery.hasActiveFilters ? recordsQuery.resetAll : undefined}
+          />
+        </div>
       )}
 
       {activeTab === 'summary' && (

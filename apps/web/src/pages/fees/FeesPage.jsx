@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CreditCard, Plus, Printer, Receipt } from 'lucide-react';
 import { ACTIONS, MODULES, PAYMENT_METHODS } from '@edunexus/constants';
 import { formatCurrency, formatDate } from '@edunexus/shared';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
+import { CommonFilterBar } from '@/components/common/Filters';
 import { FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PermissionGuard } from '@/components/common/PermissionGuard';
@@ -18,6 +20,7 @@ export function FeesPage() {
   const [activeTab, setActiveTab] = useState('dues');
   const [structures, setStructures] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [paymentsMeta, setPaymentsMeta] = useState(null);
   const [duesLedger, setDuesLedger] = useState([]);
   const [courses, setCourses] = useState([]);
   const [years, setYears] = useState([]);
@@ -25,6 +28,13 @@ export function FeesPage() {
   const [structureModal, setStructureModal] = useState(false);
   const [payModal, setPayModal] = useState(null);
   const [receiptModal, setReceiptModal] = useState(null);
+
+  const paymentsQuery = useListQuery({
+    initialFilters: { status: '', paymentMethod: '' },
+    initialSortBy: 'paidAt',
+    initialSortOrder: 'desc',
+    initialLimit: 20,
+  });
 
   const [newStruct, setNewStruct] = useState({
     name: '',
@@ -44,17 +54,18 @@ export function FeesPage() {
     transactionRef: '',
   });
 
-  const loadFees = async () => {
+  const loadFees = useCallback(async () => {
     setLoading(true);
     try {
       const [stRes, payRes, cRes, yRes] = await Promise.all([
         apiClient.get('/fees/structures'),
-        apiClient.get('/fees/payments'),
+        apiClient.get('/fees/payments', { params: paymentsQuery.queryParams }),
         apiClient.get('/academics/courses', { params: { limit: 100 } }).catch(() => ({ data: { data: [] } })),
         apiClient.get('/academics/years').catch(() => ({ data: { data: [] } })),
       ]);
       setStructures(stRes.data.data || []);
       setPayments(payRes.data.data?.payments || []);
+      setPaymentsMeta(payRes.data.meta || null);
       setDuesLedger(payRes.data.data?.duesLedger || []);
       setCourses(cRes.data.data || []);
       setYears(yRes.data.data || []);
@@ -63,11 +74,11 @@ export function FeesPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [paymentsQuery.queryParams]);
 
   useEffect(() => {
     loadFees();
-  }, []);
+  }, [loadFees]);
 
   const handleCreateStructure = async (e) => {
     e.preventDefault();
@@ -145,12 +156,12 @@ export function FeesPage() {
   ];
 
   const paymentCols = [
-    { key: 'receiptNumber', label: 'Receipt No', render: (r) => <span className="font-mono font-semibold text-[#8B5CF6]">{r.receiptNumber}</span> },
+    { key: 'receiptNumber', label: 'Receipt No', sortable: true, render: (r) => <span className="font-mono font-semibold text-[#8B5CF6]">{r.receiptNumber}</span> },
     { key: 'student', label: 'Student', render: (r) => `${r.studentId?.name || '-'} (${r.studentId?.admissionNumber || ''})` },
-    { key: 'amountPaid', label: 'Paid', render: (r) => formatCurrency(r.amountPaid) },
+    { key: 'amountPaid', label: 'Paid', sortable: true, render: (r) => formatCurrency(r.amountPaid) },
     { key: 'concessionAmount', label: 'Scholarship / Concession', render: (r) => formatCurrency(r.concessionAmount) },
     { key: 'paymentMethod', label: 'Method', render: (r) => <span className="uppercase text-xs">{r.paymentMethod}</span> },
-    { key: 'paidAt', label: 'Date', render: (r) => formatDate(r.paidAt) },
+    { key: 'paidAt', label: 'Date', sortable: true, render: (r) => formatDate(r.paidAt) },
     {
       key: 'receipt',
       label: 'Receipt',
@@ -196,7 +207,59 @@ export function FeesPage() {
       />
 
       {activeTab === 'dues' && <DataTable columns={duesCols} data={duesLedger} loading={loading} />}
-      {activeTab === 'payments' && <DataTable columns={paymentCols} data={payments} loading={loading} />}
+      {activeTab === 'payments' && (
+        <div className="space-y-4">
+          <CommonFilterBar
+            query={paymentsQuery}
+            searchPlaceholder="Search by receipt #, transaction ref, student name, or admission ID..."
+            dateLabel="Payment Date"
+            totalCount={paymentsMeta?.total}
+            itemLabel="receipts"
+            sortOptions={[
+              { value: 'paidAt', label: 'Payment Date' },
+              { value: 'amountPaid', label: 'Amount Paid' },
+              { value: 'receiptNumber', label: 'Receipt No' },
+              { value: 'status', label: 'Status' },
+            ]}
+            filters={[
+              {
+                key: 'status',
+                label: 'Statuses',
+                colSpan: 'lg:col-span-3',
+                options: [
+                  { value: 'paid', label: 'Paid' },
+                  { value: 'partial', label: 'Partial' },
+                  { value: 'pending', label: 'Pending' },
+                  { value: 'overdue', label: 'Overdue' },
+                ],
+              },
+              {
+                key: 'paymentMethod',
+                label: 'Methods',
+                colSpan: 'lg:col-span-3',
+                options: Object.values(PAYMENT_METHODS).map((m) => ({
+                  value: m,
+                  label: m.replace('_', ' ').toUpperCase(),
+                })),
+              },
+            ]}
+          />
+          <DataTable
+            columns={paymentCols}
+            data={payments}
+            loading={loading}
+            meta={paymentsMeta}
+            onPageChange={paymentsQuery.setPage}
+            sortBy={paymentsQuery.sortBy}
+            sortOrder={paymentsQuery.sortOrder}
+            onSort={paymentsQuery.onTableSort}
+            emptyTitle="No payment receipts matched"
+            emptyDescription="Adjust your search, payment method, status, or date range."
+            emptyActionLabel={paymentsQuery.hasActiveFilters ? 'Reset Filters' : undefined}
+            onEmptyAction={paymentsQuery.hasActiveFilters ? paymentsQuery.resetAll : undefined}
+          />
+        </div>
+      )}
       {activeTab === 'structures' && <DataTable columns={structureCols} data={structures} loading={loading} />}
 
       {/* New Fee Structure Modal */}

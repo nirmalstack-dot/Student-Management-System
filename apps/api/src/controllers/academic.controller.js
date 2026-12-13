@@ -13,6 +13,7 @@ import { logAudit } from '../services/audit.service.js';
 import { assertResourceOwnership, buildScopeFilter } from '../middlewares/auth.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 
 const resolveCollegeId = (req) =>
   req.body.collegeId || req.user.collegeId || req.query.collegeId;
@@ -60,7 +61,16 @@ export const updateAcademicYearController = asyncHandler(async (req, res) => {
 
 // ================= DEPARTMENTS =================
 export const listDepartmentsController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, search = '' } = req.query;
+  const {
+    page = 1,
+    limit = 20,
+    search = '',
+    status = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'name',
+    sortOrder = 'asc',
+  } = req.query;
   const filter = buildScopeFilter(req.user, {
     departmentField: req.user.roleKey === ROLES.HOD ? '_id' : null,
     staffField: null,
@@ -68,20 +78,29 @@ export const listDepartmentsController = asyncHandler(async (req, res) => {
     ownerField: null,
   });
 
-  if (search) {
-    filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { code: { $regex: search, $options: 'i' } },
-    ];
+  if (status) filter.status = status;
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.createdAt = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    filter.$or = [{ name: regex }, { code: regex }, { description: regex }];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['name', 'code', 'establishedYear', 'status', 'createdAt'],
+    defaultSort: { name: 1 },
+  });
+
   const [departments, total] = await Promise.all([
     Department.find(filter)
       .populate('hodId', 'name email')
-      .sort({ name: 1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     Department.countDocuments(filter),
   ]);
@@ -89,7 +108,7 @@ export const listDepartmentsController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Departments fetched',
     data: departments,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 
@@ -151,6 +170,26 @@ export const updateDepartmentController = asyncHandler(async (req, res) => {
   });
 
   sendResponse(res, { message: 'Department updated', data: dept });
+});
+
+export const deleteDepartmentController = asyncHandler(async (req, res) => {
+  const dept = await Department.findById(req.params.id);
+  if (!dept) throw new AppError('Department not found', 404, 'DEPARTMENT_NOT_FOUND');
+  assertResourceOwnership(req.user, dept, {});
+
+  dept.status = 'inactive';
+  await dept.save();
+
+  await logAudit({
+    req,
+    action: 'delete',
+    module: 'departments',
+    resourceType: 'Department',
+    resourceId: dept._id,
+    description: `Deactivated department ${dept.name} (${dept.code})`,
+  });
+
+  sendResponse(res, { message: `Department ${dept.code} deactivated`, data: dept });
 });
 
 // ================= COURSES =================
@@ -343,4 +382,13 @@ export const assignSubjectStaffController = asyncHandler(async (req, res) => {
   });
 
   sendResponse(res, { message: 'Subject staff allocation updated', data: subject });
+});
+
+export const updateSubjectController = asyncHandler(async (req, res) => {
+  const subject = await Subject.findById(req.params.id);
+  if (!subject) throw new AppError('Subject not found', 404, 'SUBJECT_NOT_FOUND');
+  assertResourceOwnership(req.user, subject);
+  Object.assign(subject, req.body);
+  await subject.save();
+  sendResponse(res, { message: 'Subject updated', data: subject });
 });

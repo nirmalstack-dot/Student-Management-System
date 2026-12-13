@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { calculateSGPA, calculateCGPA, hasPermission } from '@edunexus/shared';
@@ -9,6 +9,8 @@ import uiReducer from '../store/uiSlice';
 import { StatCard } from '../components/common/StatCard';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { PermissionGuard } from '../components/common/PermissionGuard';
+import { CommonFilterBar } from '../components/common/Filters';
+import { useListQuery } from '../hooks/useListQuery';
 
 describe('EduNexus Shared Logic & UI Components', () => {
   it('calculates SGPA and CGPA accurately from subject credits and marks', () => {
@@ -69,5 +71,45 @@ describe('EduNexus Shared Logic & UI Components', () => {
     expect(screen.getByText('HOD Verified')).toBeInTheDocument();
     expect(screen.getByText('Allowed Action')).toBeInTheDocument();
     expect(screen.queryByText('Hidden Action')).not.toBeInTheDocument();
+  });
+
+  it('renders CommonFilterBar with date range, search, and asc/desc sort toggle', () => {
+    function Harness() {
+      const query = useListQuery({
+        initialSortBy: 'createdAt',
+        initialSortOrder: 'desc',
+        initialFilters: { status: '' },
+      });
+      return (
+        <div>
+          <CommonFilterBar
+            query={query}
+            searchPlaceholder="Search records..."
+            totalCount={12}
+            sortOptions={[
+              { value: 'createdAt', label: 'Created Date' },
+              { value: 'name', label: 'Name' },
+            ]}
+            filters={[
+              {
+                key: 'status',
+                label: 'Status',
+                options: [{ value: 'active', label: 'Active' }],
+              },
+            ]}
+          />
+          <span data-testid="order">{query.sortOrder}</span>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByPlaceholderText('Search records...')).toBeInTheDocument();
+    expect(screen.getByLabelText('Start date')).toBeInTheDocument();
+    expect(screen.getByLabelText('End date')).toBeInTheDocument();
+    expect(screen.getByTestId('order').textContent).toBe('desc');
+
+    fireEvent.click(screen.getByRole('button', { name: /sort order/i }));
+    expect(screen.getByTestId('order').textContent).toBe('asc');
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Award, CheckCircle2, FileCheck2, Plus, TrendingUp, UserPlus } from 'lucide-react';
@@ -8,10 +8,11 @@ import { ACTIONS, ADMISSION_STAGES, MODULES } from '@edunexus/constants';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
 import { useTheme } from '@/context/ThemeContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatCard } from '@/components/common/StatCard';
 import { DataTable } from '@/components/common/DataTable';
-import { SearchFilter } from '@/components/common/Filters';
+import { CommonFilterBar } from '@/components/common/Filters';
 import { FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PermissionGuard } from '@/components/common/PermissionGuard';
@@ -32,10 +33,14 @@ export function AdmissionsCrmPage() {
   const [years, setYears] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [stageFilter, setStageFilter] = useState('');
-  const [page, setPage] = useState(1);
   const [dialogOpen, setDialogOpen] = useState(false);
+
+  const query = useListQuery({
+    initialFilters: { stage: '', departmentId: '', leadSource: '' },
+    initialSortBy: 'createdAt',
+    initialSortOrder: 'desc',
+    initialLimit: 12,
+  });
 
   const form = useForm({
     resolver: zodResolver(admissionApplicationSchema),
@@ -49,11 +54,11 @@ export function AdmissionsCrmPage() {
     },
   });
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [appRes, anaRes, meritRes, dRes, cRes, yRes] = await Promise.all([
-        apiClient.get('/admissions', { params: { page, limit: 12, search, stage: stageFilter } }),
+        apiClient.get('/admissions', { params: query.queryParams }),
         apiClient.get('/admissions/analytics'),
         apiClient.get('/admissions/merit-list'),
         apiClient.get('/academics/departments', { params: { limit: 100 } }).catch(() => ({ data: { data: [] } })),
@@ -72,11 +77,11 @@ export function AdmissionsCrmPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [query.queryParams]);
 
   useEffect(() => {
     loadData();
-  }, [page, search, stageFilter]);
+  }, [loadData]);
 
   const handleCreate = async (values) => {
     try {
@@ -117,6 +122,7 @@ export function AdmissionsCrmPage() {
     {
       key: 'applicantName',
       label: 'Applicant',
+      sortable: true,
       render: (r) => (
         <div>
           <p className="font-semibold text-[var(--theme-text)]">{r.applicantName}</p>
@@ -139,6 +145,7 @@ export function AdmissionsCrmPage() {
     {
       key: 'meritScore',
       label: 'Merit Score',
+      sortable: true,
       render: (r) => (
         <span className="font-bold text-[var(--theme-accent)]">{r.meritScore}%</span>
       ),
@@ -146,6 +153,7 @@ export function AdmissionsCrmPage() {
     {
       key: 'stage',
       label: 'Stage',
+      sortable: true,
       render: (r) => <StatusBadge status={r.stage} />,
     },
     {
@@ -221,30 +229,62 @@ export function AdmissionsCrmPage() {
 
       {activeTab === 'pipeline' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-3">
-            <SearchFilter
-              value={search}
-              onChange={(v) => {
-                setSearch(v);
-                setPage(1);
-              }}
-              placeholder="Search applicants by name, app #, or email..."
-            />
-            <Select
-              value={stageFilter}
-              onChange={(e) => {
-                setStageFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-48"
-            >
-              <option value="">All Pipeline Stages</option>
-              {Object.values(ADMISSION_STAGES).map((s) => (
-                <option key={s} value={s}>{s.replace('_', ' ')}</option>
-              ))}
-            </Select>
-          </div>
-          <DataTable columns={columns} data={applications} loading={loading} meta={meta} onPageChange={setPage} />
+          <CommonFilterBar
+            query={query}
+            searchPlaceholder="Search applicants by name, app #, or email..."
+            dateLabel="Applied Date"
+            totalCount={meta?.total}
+            itemLabel="applications"
+            sortOptions={[
+              { value: 'createdAt', label: 'Applied Date' },
+              { value: 'meritScore', label: 'Merit Score' },
+              { value: 'applicantName', label: 'Applicant Name' },
+              { value: 'stage', label: 'Stage' },
+            ]}
+            filters={[
+              {
+                key: 'stage',
+                label: 'Stages',
+                colSpan: 'lg:col-span-2',
+                options: Object.values(ADMISSION_STAGES).map((s) => ({
+                  value: s,
+                  label: s.replace('_', ' ').toUpperCase(),
+                })),
+              },
+              {
+                key: 'departmentId',
+                label: 'Departments',
+                colSpan: 'lg:col-span-2',
+                options: departments.map((d) => ({ value: d._id, label: d.code || d.name })),
+              },
+              {
+                key: 'leadSource',
+                label: 'Lead Sources',
+                colSpan: 'lg:col-span-2',
+                options: [
+                  { value: 'website', label: 'Website' },
+                  { value: 'walk_in', label: 'Walk-In' },
+                  { value: 'referral', label: 'Referral' },
+                  { value: 'counselor', label: 'Counselor' },
+                  { value: 'campaign', label: 'Campaign' },
+                ],
+              },
+            ]}
+          />
+          <DataTable
+            columns={columns}
+            data={applications}
+            loading={loading}
+            meta={meta}
+            onPageChange={query.setPage}
+            sortBy={query.sortBy}
+            sortOrder={query.sortOrder}
+            onSort={query.onTableSort}
+            emptyTitle="No admission applications matched"
+            emptyDescription="Adjust your search, pipeline stage, department, or date range."
+            emptyActionLabel={query.hasActiveFilters ? 'Reset Filters' : undefined}
+            onEmptyAction={query.hasActiveFilters ? query.resetAll : undefined}
+          />
         </div>
       )}
 

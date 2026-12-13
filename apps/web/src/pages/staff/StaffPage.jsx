@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { BookOpen, Plus, Pencil, UserCheck } from 'lucide-react';
+import { BookOpen, Pencil, Plus, Trash2, UserCheck } from 'lucide-react';
 import { staffSchema } from '@edunexus/validators';
 import { ACTIONS, MODULES } from '@edunexus/constants';
+import { formatDate } from '@edunexus/shared';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
-import { SearchFilter } from '@/components/common/Filters';
-import { FormDialog } from '@/components/common/Dialogs';
+import { CommonFilterBar } from '@/components/common/Filters';
+import { ConfirmDialog, FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PermissionGuard } from '@/components/common/PermissionGuard';
 import { Button } from '@/components/ui/Button';
@@ -24,13 +26,20 @@ export function StaffPage() {
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [allocating, setAllocating] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [selectedSubjectIds, setSelectedSubjectIds] = useState([]);
   const [selectedSectionIds, setSelectedSectionIds] = useState([]);
+
+  const query = useListQuery({
+    initialFilters: { departmentId: '', status: '' },
+    initialSortBy: 'createdAt',
+    initialSortOrder: 'desc',
+    initialLimit: 15,
+  });
 
   const form = useForm({
     resolver: zodResolver(staffSchema),
@@ -47,31 +56,35 @@ export function StaffPage() {
     },
   });
 
-  const loadData = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [stRes, dRes, subRes, secRes] = await Promise.all([
-        apiClient.get('/staff', { params: { page, limit: 15, search } }),
-        apiClient.get('/academics/departments', { params: { limit: 100 } }).catch(() => ({ data: { data: [] } })),
-        apiClient.get('/academics/subjects').catch(() => ({ data: { data: [] } })),
-        apiClient.get('/academics/sections').catch(() => ({ data: { data: [] } })),
-      ]);
-      setStaff(stRes.data.data || []);
-      setMeta(stRes.data.meta || null);
+  useEffect(() => {
+    Promise.all([
+      apiClient.get('/academics/departments', { params: { limit: 100 } }).catch(() => ({ data: { data: [] } })),
+      apiClient.get('/academics/subjects').catch(() => ({ data: { data: [] } })),
+      apiClient.get('/academics/sections').catch(() => ({ data: { data: [] } })),
+    ]).then(([dRes, subRes, secRes]) => {
       setDepartments(dRes.data?.data || []);
       setSubjects(subRes.data?.data || []);
       setSections(secRes.data?.data || []);
+    });
+  }, []);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const stRes = await apiClient.get('/staff', { params: query.queryParams });
+      setStaff(stRes.data.data || []);
+      setMeta(stRes.data.meta || null);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, [query.queryParams]);
 
   useEffect(() => {
     loadData();
-  }, [page, search]);
+  }, [loadData]);
 
   const openCreate = () => {
     setEditing(null);
@@ -144,10 +157,26 @@ export function StaffPage() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiClient.delete(`/staff/${deleteTarget._id}`);
+      toast.success('Staff Archived', `${deleteTarget.employeeCode} marked resigned`);
+      setDeleteTarget(null);
+      loadData();
+    } catch (err) {
+      toast.error('Action Failed', getErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const columns = [
     {
       key: 'name',
       label: 'Faculty / Staff',
+      sortable: true,
       render: (row) => (
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#8B5CF6]/15 text-[#A78BFA]">
@@ -161,8 +190,9 @@ export function StaffPage() {
       ),
     },
     {
-      key: 'department',
+      key: 'designation',
       label: 'Department & Role',
+      sortable: true,
       render: (row) => (
         <div>
           <p className="text-xs font-medium">{row.departmentId?.name || '-'}</p>
@@ -171,15 +201,17 @@ export function StaffPage() {
       ),
     },
     {
-      key: 'workload',
-      label: 'Subjects & Workload',
+      key: 'experienceYears',
+      label: 'Workload & Joining',
+      sortable: true,
       render: (row) => (
-        <span className="text-xs">
-          {row.assignedSubjectIds?.length || 0} subjects · {row.experienceYears} yrs exp
-        </span>
+        <div className="text-xs">
+          <p>{row.assignedSubjectIds?.length || 0} subjects · {row.experienceYears} yrs exp</p>
+          {row.joiningDate && <p className="text-[11px] text-slate-400">Joined {formatDate(row.joiningDate)}</p>}
+        </div>
       ),
     },
-    { key: 'status', label: 'Status', render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'status', label: 'Status', sortable: true, render: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'actions',
       label: 'Actions',
@@ -194,6 +226,19 @@ export function StaffPage() {
             <Button size="xs" variant="secondary" onClick={() => openAllocate(row)}>
               <BookOpen className="h-3.5 w-3.5" /> Allocate
             </Button>
+          </PermissionGuard>
+          <PermissionGuard module={MODULES.STAFF} action={ACTIONS.DELETE}>
+            {row.status === 'active' && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setDeleteTarget(row)}
+                className="text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                title="Deactivate Staff"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
           </PermissionGuard>
         </div>
       ),
@@ -215,13 +260,37 @@ export function StaffPage() {
         }
       />
 
-      <SearchFilter
-        value={search}
-        onChange={(v) => {
-          setSearch(v);
-          setPage(1);
-        }}
-        placeholder="Search staff by name, employee code, or designation..."
+      <CommonFilterBar
+        query={query}
+        searchPlaceholder="Search staff by name, employee code, designation, or email..."
+        dateLabel="Joining Date"
+        totalCount={meta?.total}
+        itemLabel="faculty"
+        sortOptions={[
+          { value: 'createdAt', label: 'Created Date' },
+          { value: 'joiningDate', label: 'Joining Date' },
+          { value: 'name', label: 'Staff Name' },
+          { value: 'employeeCode', label: 'Employee Code' },
+          { value: 'experienceYears', label: 'Experience' },
+          { value: 'status', label: 'Status' },
+        ]}
+        filters={[
+          {
+            key: 'departmentId',
+            label: 'Department',
+            options: departments.map((d) => ({ value: d._id, label: d.code ? `${d.code} — ${d.name}` : d.name })),
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            options: [
+              { value: 'active', label: 'Active' },
+              { value: 'on_leave', label: 'On Leave' },
+              { value: 'resigned', label: 'Resigned' },
+              { value: 'retired', label: 'Retired' },
+            ],
+          },
+        ]}
       />
 
       <DataTable
@@ -231,7 +300,14 @@ export function StaffPage() {
         error={error}
         onRetry={loadData}
         meta={meta}
-        onPageChange={setPage}
+        onPageChange={query.setPage}
+        sortBy={query.sortBy}
+        sortOrder={query.sortOrder}
+        onSort={query.onTableSort}
+        emptyTitle="No staff profiles matched"
+        emptyDescription="Try clearing or adjusting your department, status, joining date, or search filters."
+        emptyActionLabel={query.hasActiveFilters ? 'Reset Filters' : undefined}
+        onEmptyAction={query.hasActiveFilters ? query.resetAll : undefined}
       />
 
       <FormDialog
@@ -324,6 +400,20 @@ export function StaffPage() {
           </div>
         </form>
       </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Deactivate Staff Profile"
+        description={
+          deleteTarget
+            ? `Archive ${deleteTarget.name} (${deleteTarget.employeeCode}) and deactivate login access? Existing academic records remain intact.`
+            : undefined
+        }
+        confirmLabel="Deactivate"
+      />
     </div>
   );
 }

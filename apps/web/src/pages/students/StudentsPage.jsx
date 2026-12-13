@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Eye, GraduationCap, Plus, Pencil, TrendingUp } from 'lucide-react';
+import { Eye, Pencil, Plus, Trash2, TrendingUp } from 'lucide-react';
 import { studentSchema } from '@edunexus/validators';
 import { ACTIONS, MODULES } from '@edunexus/constants';
+import { formatDate } from '@edunexus/shared';
 import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
+import { useListQuery } from '@/hooks/useListQuery';
 import { PageHeader } from '@/components/common/PageHeader';
 import { DataTable } from '@/components/common/DataTable';
-import { AdvancedFilter, SearchFilter } from '@/components/common/Filters';
-import { FormDialog } from '@/components/common/Dialogs';
+import { CommonFilterBar } from '@/components/common/Filters';
+import { ConfirmDialog, FormDialog } from '@/components/common/Dialogs';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { ExportButton } from '@/components/common/ExportAndUpload';
 import { PermissionGuard } from '@/components/common/PermissionGuard';
@@ -29,13 +31,18 @@ export function StudentsPage() {
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [filters, setFilters] = useState({ departmentId: '', courseId: '', status: '' });
-  const [page, setPage] = useState(1);
-  const [sortBy, setSortBy] = useState('createdAt');
-  const [sortOrder, setSortOrder] = useState('desc');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const query = useListQuery({
+    initialSearch: searchParams.get('search') || '',
+    initialFilters: { departmentId: '', courseId: '', status: '' },
+    initialSortBy: 'createdAt',
+    initialSortOrder: 'desc',
+    initialLimit: 15,
+  });
 
   const form = useForm({
     resolver: zodResolver(studentSchema),
@@ -52,30 +59,27 @@ export function StudentsPage() {
     },
   });
 
-  const loadMetaOptions = async () => {
-    try {
-      const [dRes, cRes, yRes, sRes] = await Promise.all([
-        apiClient.get('/academics/departments', { params: { limit: 100 } }),
-        apiClient.get('/academics/courses', { params: { limit: 100 } }),
-        apiClient.get('/academics/years'),
-        apiClient.get('/academics/sections'),
-      ]);
-      setDepartments(dRes.data.data || []);
-      setCourses(cRes.data.data || []);
-      setYears(yRes.data.data || []);
-      setSections(sRes.data.data || []);
-    } catch {
-      // ignore if restricted
-    }
-  };
+  useEffect(() => {
+    Promise.all([
+      apiClient.get('/academics/departments', { params: { limit: 100 } }),
+      apiClient.get('/academics/courses', { params: { limit: 100 } }),
+      apiClient.get('/academics/years'),
+      apiClient.get('/academics/sections'),
+    ])
+      .then(([dRes, cRes, yRes, sRes]) => {
+        setDepartments(dRes.data.data || []);
+        setCourses(cRes.data.data || []);
+        setYears(yRes.data.data || []);
+        setSections(sRes.data.data || []);
+      })
+      .catch(() => {});
+  }, []);
 
-  const loadStudents = async () => {
+  const loadStudents = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.get('/students', {
-        params: { page, limit: 12, search, sortBy, sortOrder, ...filters },
-      });
+      const res = await apiClient.get('/students', { params: query.queryParams });
       setStudents(res.data.data || []);
       setMeta(res.data.meta || null);
     } catch (err) {
@@ -83,15 +87,11 @@ export function StudentsPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadMetaOptions();
-  }, []);
+  }, [query.queryParams]);
 
   useEffect(() => {
     loadStudents();
-  }, [page, search, sortBy, sortOrder, filters]);
+  }, [loadStudents]);
 
   const openCreate = () => {
     setEditing(null);
@@ -162,6 +162,21 @@ export function StudentsPage() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiClient.delete(`/students/${deleteTarget._id}`);
+      toast.success('Student Archived', `${deleteTarget.admissionNumber} archived safely`);
+      setDeleteTarget(null);
+      loadStudents();
+    } catch (err) {
+      toast.error('Archive Failed', getErrorMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleExport = async (format) => {
     try {
       const res = await apiClient.get('/reports/export', {
@@ -200,7 +215,14 @@ export function StudentsPage() {
       key: 'admissionNumber',
       label: 'Admission ID',
       sortable: true,
-      render: (row) => <span className="font-mono text-xs">{row.admissionNumber}</span>,
+      render: (row) => (
+        <div>
+          <span className="font-mono text-xs font-semibold">{row.admissionNumber}</span>
+          {row.admissionDate && (
+            <p className="text-[11px] text-slate-400">{formatDate(row.admissionDate)}</p>
+          )}
+        </div>
+      ),
     },
     {
       key: 'department',
@@ -209,12 +231,13 @@ export function StudentsPage() {
         <div>
           <p className="text-xs font-medium">{row.departmentId?.name || '-'}</p>
           <p className="text-[11px] text-slate-400">
-            {row.courseId?.code || ''} · Sem {row.semesterNumber} {row.sectionId?.name ? `(${row.sectionId.name})` : ''}
+            {row.courseId?.code || ''} · Sem {row.semesterNumber}{' '}
+            {row.sectionId?.name ? `(${row.sectionId.name})` : ''}
           </p>
         </div>
       ),
     },
-    { key: 'status', label: 'Status', render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'status', label: 'Status', sortable: true, render: (row) => <StatusBadge status={row.status} /> },
     {
       key: 'actions',
       label: 'Actions',
@@ -224,12 +247,25 @@ export function StudentsPage() {
             <Eye className="h-3.5 w-3.5" /> View
           </Button>
           <PermissionGuard module={MODULES.STUDENTS} action={ACTIONS.UPDATE}>
-            <Button size="xs" variant="ghost" onClick={() => openEdit(row)}>
+            <Button size="xs" variant="ghost" onClick={() => openEdit(row)} title="Edit Student">
               <Pencil className="h-3.5 w-3.5" />
             </Button>
             {row.status === 'active' && (
               <Button size="xs" variant="ghost" title="Promote Semester" onClick={() => handlePromote(row)}>
                 <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+              </Button>
+            )}
+          </PermissionGuard>
+          <PermissionGuard module={MODULES.STUDENTS} action={ACTIONS.DELETE}>
+            {row.status !== 'dropped' && (
+              <Button
+                size="xs"
+                variant="ghost"
+                title="Archive Student"
+                onClick={() => setDeleteTarget(row)}
+                className="text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
               </Button>
             )}
           </PermissionGuard>
@@ -258,49 +294,47 @@ export function StudentsPage() {
         }
       />
 
-      <div className="flex flex-col md:flex-row md:items-start gap-3">
-        <SearchFilter
-          value={search}
-          onChange={(v) => {
-            setSearch(v);
-            setPage(1);
-          }}
-          placeholder="Search students by name, admission ID, roll no, or email..."
-        />
-        <AdvancedFilter
-          values={filters}
-          onChange={(k, v) => {
-            setFilters((prev) => ({ ...prev, [k]: v }));
-            setPage(1);
-          }}
-          onReset={() => setFilters({ departmentId: '', courseId: '', status: '' })}
-          filters={[
-            {
-              key: 'departmentId',
-              label: 'Department',
-              type: 'select',
-              options: departments.map((d) => ({ value: d._id, label: d.name })),
-            },
-            {
-              key: 'courseId',
-              label: 'Course',
-              type: 'select',
-              options: courses.map((c) => ({ value: c._id, label: c.name })),
-            },
-            {
-              key: 'status',
-              label: 'Status',
-              type: 'select',
-              options: [
-                { value: 'active', label: 'Active' },
-                { value: 'promoted', label: 'Promoted' },
-                { value: 'transferred', label: 'Transferred' },
-                { value: 'alumni', label: 'Alumni' },
-              ],
-            },
-          ]}
-        />
-      </div>
+      <CommonFilterBar
+        query={query}
+        searchPlaceholder="Search by name, admission ID, roll no, or email..."
+        dateLabel="Admission Date"
+        totalCount={meta?.total}
+        itemLabel="students"
+        sortOptions={[
+          { value: 'createdAt', label: 'Created Date' },
+          { value: 'admissionDate', label: 'Admission Date' },
+          { value: 'name', label: 'Student Name' },
+          { value: 'admissionNumber', label: 'Admission ID' },
+          { value: 'semesterNumber', label: 'Semester' },
+          { value: 'status', label: 'Status' },
+        ]}
+        filters={[
+          {
+            key: 'departmentId',
+            label: 'Department',
+            colSpan: 'lg:col-span-2',
+            options: departments.map((d) => ({ value: d._id, label: d.code ? `${d.code} — ${d.name}` : d.name })),
+          },
+          {
+            key: 'courseId',
+            label: 'Course',
+            colSpan: 'lg:col-span-2',
+            options: courses.map((c) => ({ value: c._id, label: c.code || c.name })),
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            colSpan: 'lg:col-span-2',
+            options: [
+              { value: 'active', label: 'Active' },
+              { value: 'promoted', label: 'Promoted' },
+              { value: 'transferred', label: 'Transferred' },
+              { value: 'alumni', label: 'Alumni' },
+              { value: 'dropped', label: 'Archived' },
+            ],
+          },
+        ]}
+      />
 
       <DataTable
         columns={columns}
@@ -309,14 +343,15 @@ export function StudentsPage() {
         error={error}
         onRetry={loadStudents}
         meta={meta}
-        onPageChange={setPage}
-        sortBy={sortBy}
-        sortOrder={sortOrder}
-        onSort={(key) => {
-          setSortOrder((prev) => (sortBy === key && prev === 'asc' ? 'desc' : 'asc'));
-          setSortBy(key);
-        }}
+        onPageChange={query.setPage}
+        sortBy={query.sortBy}
+        sortOrder={query.sortOrder}
+        onSort={query.onTableSort}
         onRowClick={(row) => navigate(`/students/${row._id}`)}
+        emptyTitle="No students matched"
+        emptyDescription="Try clearing or adjusting your department, status, date range, or search filters."
+        emptyActionLabel={query.hasActiveFilters ? 'Reset Filters' : undefined}
+        onEmptyAction={query.hasActiveFilters ? query.resetAll : undefined}
       />
 
       <FormDialog
@@ -394,6 +429,20 @@ export function StudentsPage() {
           </div>
         </form>
       </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        loading={deleting}
+        title="Archive Student Record"
+        description={
+          deleteTarget
+            ? `Archive ${deleteTarget.name} (${deleteTarget.admissionNumber}) and deactivate portal access? Attendance, marks, and payment history remain preserved.`
+            : undefined
+        }
+        confirmLabel="Archive Student"
+      />
     </div>
   );
 }

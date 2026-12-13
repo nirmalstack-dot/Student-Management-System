@@ -8,6 +8,7 @@ import * as authService from '../services/auth.service.js';
 import { logAudit } from '../services/audit.service.js';
 import { AppError } from '../utils/appError.js';
 import { asyncHandler, sendResponse } from '../utils/apiResponse.js';
+import { buildDateRange, buildSearchRegex, buildSort, parsePagination } from '../utils/listQuery.js';
 import { ROLES } from '@edunexus/constants';
 
 export const listPermissionsController = asyncHandler(async (_req, res) => {
@@ -63,29 +64,47 @@ export const updateRolePermissionsController = asyncHandler(async (req, res) => 
 });
 
 export const listUsersController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 15, search = '', roleKey = '', isActive } = req.query;
+  const {
+    page = 1,
+    limit = 15,
+    search = '',
+    roleKey = '',
+    isActive,
+    startDate = '',
+    endDate = '',
+    sortBy = 'createdAt',
+    sortOrder = 'desc',
+  } = req.query;
   const filter = {};
   if (req.user.roleKey !== ROLES.SUPER_ADMIN && req.user.collegeId) {
     filter.collegeId = req.user.collegeId;
   }
   if (roleKey) filter.roleKey = roleKey;
   if (isActive !== undefined && isActive !== '') filter.isActive = isActive === 'true';
-  if (search) {
-    filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
-    ];
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.createdAt = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    filter.$or = [{ name: regex }, { email: regex }];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['createdAt', 'name', 'email', 'roleKey', 'lastLoginAt'],
+    defaultSort: { createdAt: -1 },
+  });
+
   const [users, total] = await Promise.all([
     User.find(filter)
       .populate('roleId', 'name key scope')
       .populate('collegeId', 'name code')
       .populate('departmentId', 'name code')
-      .sort({ createdAt: -1 })
+      .sort(sort)
       .skip(skip)
-      .limit(Number(limit))
+      .limit(limitNum)
       .lean(),
     User.countDocuments(filter),
   ]);
@@ -93,7 +112,7 @@ export const listUsersController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Users fetched',
     data: users,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
 
@@ -142,7 +161,18 @@ export const toggleUserStatusController = asyncHandler(async (req, res) => {
 });
 
 export const listAuditLogsController = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, module = '', action = '', status = '', search = '' } = req.query;
+  const {
+    page = 1,
+    limit = 20,
+    module = '',
+    action = '',
+    status = '',
+    search = '',
+    startDate = '',
+    endDate = '',
+    sortBy = 'createdAt',
+    sortOrder = 'desc',
+  } = req.query;
   const filter = {};
   if (req.user.roleKey !== ROLES.SUPER_ADMIN && req.user.collegeId) {
     filter.collegeId = req.user.collegeId;
@@ -150,22 +180,31 @@ export const listAuditLogsController = asyncHandler(async (req, res) => {
   if (module) filter.module = module;
   if (action) filter.action = action;
   if (status) filter.status = status;
-  if (search) {
-    filter.$or = [
-      { actorName: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } },
-    ];
+
+  const dateRange = buildDateRange({ startDate, endDate });
+  if (dateRange) filter.createdAt = dateRange;
+
+  const regex = buildSearchRegex(search);
+  if (regex) {
+    filter.$or = [{ actorName: regex }, { description: regex }, { module: regex }];
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const { skip, limitNum, toMeta } = parsePagination({ page, limit });
+  const sort = buildSort({
+    sortBy,
+    sortOrder,
+    allowedFields: ['createdAt', 'actorName', 'module', 'action', 'status'],
+    defaultSort: { createdAt: -1 },
+  });
+
   const [logs, total] = await Promise.all([
-    AuditLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),
+    AuditLog.find(filter).sort(sort).skip(skip).limit(limitNum).lean(),
     AuditLog.countDocuments(filter),
   ]);
 
   sendResponse(res, {
     message: 'Audit logs fetched',
     data: logs,
-    meta: buildPaginationMeta({ total, page, limit }),
+    meta: toMeta(total),
   });
 });
