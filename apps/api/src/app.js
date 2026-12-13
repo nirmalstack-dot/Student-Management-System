@@ -62,9 +62,15 @@ export function createApp() {
     app.use(morgan('dev'));
   }
 
+  const isLoopback = (req) => {
+    const ip = req.ip || req.socket?.remoteAddress || '';
+    return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  };
+
   const limiter = rateLimit({
     windowMs: env.rateLimitWindowMs,
-    max: env.rateLimitMaxRequests,
+    max: env.nodeEnv === 'production' ? Math.max(env.rateLimitMaxRequests, 1000) : Math.max(env.rateLimitMaxRequests, 10000),
+    skip: (req) => env.nodeEnv === 'development' && isLoopback(req),
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -74,6 +80,22 @@ export function createApp() {
     },
   });
   app.use('/api', limiter);
+
+  const authLimiter = rateLimit({
+    windowMs: env.rateLimitWindowMs,
+    max: env.nodeEnv === 'production' ? 30 : 500,
+    skip: (req) => env.nodeEnv === 'development' && isLoopback(req),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      message: 'Too many authentication attempts, please try again later.',
+      code: 'AUTH_RATE_LIMIT_EXCEEDED',
+    },
+  });
+  app.use(`${env.apiPrefix}/auth/login`, authLimiter);
+  app.use(`${env.apiPrefix}/auth/forgot-password`, authLimiter);
+  app.use(`${env.apiPrefix}/auth/reset-password`, authLimiter);
 
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -14,6 +14,7 @@ import { apiClient, getErrorMessage } from '@/lib/apiClient';
 import { useToast } from '@/context/ToastContext';
 import { useTheme } from '@/context/ThemeContext';
 import { PageHeader } from '@/components/common/PageHeader';
+import { ErrorState } from '@/components/common/EmptyAndErrorState';
 import { ExportButton } from '@/components/common/ExportAndUpload';
 import { LoadingSkeleton } from '@/components/common/LoadingSkeleton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -27,15 +28,32 @@ export function ReportsPage() {
   const accentColor = activeTheme?.colors?.accent || '#38BDF8';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [exportType, setExportType] = useState('students');
 
-  useEffect(() => {
-    apiClient
-      .get('/reports/overview')
-      .then((res) => setData(res.data.data))
-      .catch((err) => toast.error('Reports Unavailable', getErrorMessage(err)))
-      .finally(() => setLoading(false));
+  const loadReports = useCallback(async (signal) => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await apiClient.get('/reports/overview', signal ? { signal } : undefined);
+      setData(res.data.data);
+    } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
+      const msg = getErrorMessage(err);
+      setError(msg);
+      toast.error('Reports Unavailable', msg);
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
+    }
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadReports(controller.signal);
+    return () => controller.abort();
+  }, [loadReports]);
 
   const handleExport = async (format) => {
     try {
@@ -56,6 +74,15 @@ export function ReportsPage() {
   };
 
   if (loading) return <LoadingSkeleton rows={6} />;
+  if (error) {
+    return (
+      <Card>
+        <CardContent>
+          <ErrorState title="Reports Unavailable" description={error} onRetry={() => loadReports()} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -103,7 +130,7 @@ export function ReportsPage() {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data?.attendanceReport || []}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" vertical={false} />
-                <XAxis dataKey="departmentName" stroke="#94A3B8" fontSize={11} />
+                <XAxis dataKey="departmentCode" stroke="#94A3B8" fontSize={11} />
                 <YAxis stroke="#94A3B8" fontSize={11} domain={[0, 100]} />
                 <Tooltip contentStyle={{ backgroundColor: '#0F172A', borderRadius: 12, border: `1px solid ${secondaryColor}` }} />
                 <Bar dataKey="percentage" name="Attendance %" fill={secondaryColor} radius={[6, 6, 0, 0]} />

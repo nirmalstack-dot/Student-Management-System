@@ -34,7 +34,12 @@ export function ToastProvider({ children }) {
   const push = useCallback(
     ({ title, description, variant = 'info', duration = 4200 }) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-4), { id, title, description, variant }]);
+      setToasts((prev) => {
+        if (prev.some((t) => t.title === title && t.description === description && t.variant === variant)) {
+          return prev;
+        }
+        return [...prev.slice(-4), { id, title, description, variant }];
+      });
       if (duration > 0) {
         setTimeout(() => dismiss(id), duration);
       }

@@ -220,6 +220,25 @@ describe('Phase 3-13: Full End-to-End Business Workflow & RBAC Isolation', () =>
         room: slot.room,
       });
     expect(conflictRes.status).toBe(409);
+
+    // Supports paginated, filtered, sorted timetable table queries
+    const pagedRes = await request(app)
+      .get('/api/v1/timetable')
+      .query({ page: 1, limit: 15, departmentId: ids.deptId, sortBy: 'dayOfWeek', sortOrder: 'asc' })
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    expect(pagedRes.status).toBe(200);
+    expect(pagedRes.body.data.length).toBe(15);
+    expect(pagedRes.body.meta.total).toBeGreaterThan(15);
+    expect(pagedRes.body.meta.totalPages).toBeGreaterThan(1);
+    expect(pagedRes.body.data[0].dayOfWeek).toBe('Monday');
+
+    const searchRes = await request(app)
+      .get('/api/v1/timetable')
+      .query({ page: 1, limit: 15, search: 'CS301', dayOfWeek: 'Monday' })
+      .set('Authorization', `Bearer ${tokens.admin}`);
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.data.length).toBeGreaterThan(0);
+    expect(searchRes.body.data.every((s) => s.dayOfWeek === 'Monday')).toBe(true);
   });
 
   it('records fee payment and exports CSV, Excel, and PDF reports', async () => {

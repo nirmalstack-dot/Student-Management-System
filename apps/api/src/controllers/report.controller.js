@@ -108,25 +108,33 @@ export const getReportsOverviewController = asyncHandler(async (req, res) => {
   sendResponse(res, {
     message: 'Enterprise reports generated',
     data: {
-      departmentReport: departmentStats.map((d) => ({
-        departmentId: d._id,
-        departmentName: d.dept?.name || 'Department',
-        departmentCode: d.dept?.code || '',
-        students: d.studentCount,
-        staff: staffCountMap.get(String(d._id)) || 0,
-      })),
-      attendanceReport: attendanceByDept.map((a) => ({
-        departmentName: a.dept?.name || 'Department',
-        totalClasses: a.total,
-        presentCount: a.present,
-        percentage: a.total > 0 ? Number(((a.present / a.total) * 100).toFixed(1)) : 0,
-      })),
-      academicReport: academicPerformance.map((r) => ({
-        departmentName: r.dept?.name || 'Department',
-        averageSgpa: Number((r.avgSgpa || 0).toFixed(2)),
-        passRate: r.totalResults > 0 ? Number(((r.passCount / r.totalResults) * 100).toFixed(1)) : 0,
-        totalEvaluated: r.totalResults,
-      })),
+      departmentReport: departmentStats
+        .map((d) => ({
+          departmentId: d._id,
+          departmentName: d.dept?.name || 'Department',
+          departmentCode: d.dept?.code || '',
+          students: d.studentCount,
+          staff: staffCountMap.get(String(d._id)) || 0,
+        }))
+        .sort((a, b) => a.departmentCode.localeCompare(b.departmentCode)),
+      attendanceReport: attendanceByDept
+        .map((a) => ({
+          departmentName: a.dept?.name || 'Department',
+          departmentCode: a.dept?.code || a.dept?.name || 'Dept',
+          totalClasses: a.total,
+          presentCount: a.present,
+          percentage: a.total > 0 ? Number(((a.present / a.total) * 100).toFixed(1)) : 0,
+        }))
+        .sort((a, b) => a.departmentCode.localeCompare(b.departmentCode)),
+      academicReport: academicPerformance
+        .map((r) => ({
+          departmentName: r.dept?.name || 'Department',
+          departmentCode: r.dept?.code || r.dept?.name || 'Dept',
+          averageSgpa: Number((r.avgSgpa || 0).toFixed(2)),
+          passRate: r.totalResults > 0 ? Number(((r.passCount / r.totalResults) * 100).toFixed(1)) : 0,
+          totalEvaluated: r.totalResults,
+        }))
+        .sort((a, b) => a.departmentCode.localeCompare(b.departmentCode)),
       feeReport: feeCollectionMonthly.map((f) => ({
         month: f._id,
         collected: f.collected,
